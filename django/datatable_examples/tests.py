@@ -501,8 +501,26 @@ class TestTableWaitsForDataTables(TestCase):
         import django_datatables
 
         css = (Path(django_datatables.__file__).parent / 'static/django_datatables/css/datatables.css').read_text()
-        self.assertIn('.datatable-loading {\n    display: none;', css)
-        self.assertIn('.datatable-loading:has(+ table.datatable-pending:not(.dataTable)) {', css)
+        self.assertRegex(css, r'\.datatable-loading\s*\{\s*display:\s*none;')
+        self.assertIn('.datatable-loading:has(+ table.datatable-pending:not(.dataTable))', css)
+
+    def test_the_class_comes_off_once_set_up_whatever_happened(self):
+        """A table whose set-up throws must not stay hidden under a message that never goes."""
+        class ClientView(DatatableView):
+            model = Person
+
+            def setup_table(self, table):
+                table.add_columns('id', 'first_name')
+
+        view = ClientView()
+        view.request = RequestFactory().get('/')
+        view.add_tables()
+        view.setup_table(view.tables['clientview'])
+        html = view.tables['clientview'].render()
+        script = html[html.index('$(document).ready('):]
+        self.assertLess(script.index('try {'), script.index('new django_datatables.PythonTable('))
+        finally_block = script[script.index('} finally {'):]
+        self.assertIn("$('#clientview').removeClass('datatable-pending');", finally_block[:300])
 
 
 class TestBaseQuerysetHook(TestCase):
