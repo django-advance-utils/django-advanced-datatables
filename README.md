@@ -413,6 +413,18 @@ table.table_options['ajax_url'] = '/custom/ajax/url/'
 table.table_options['row_href'] = [render_replace(column='id', html='/detail/%1%/')]
 ```
 
+### While a table is built
+
+The table is written into the page before the script that builds it runs, and that script waits for the document
+to be ready. Until then the table is hidden, keeping its space, and a spinner with "Loading..." shows over it. Both go
+once DataTables has built it.
+
+`datatables/table.html` draws the table with the class `datatable-pending` and the message (`.datatable-loading`) as
+the element straight before it, and takes the class off once the table has been set up, whether or not that worked.
+`datatables.css` hides `table.datatable-pending:not(.dataTable)` and shows the message only while the table after it
+is still pending. A template of your own that draws the table instead needs all three: the class, the message
+straight before the table, and taking the class off after set-up.
+
 ### Column permissions
 
 Name a function in `settings.DJANGO_ADVANCED_PERMISSION_CHECK` and `add_columns` asks it about every

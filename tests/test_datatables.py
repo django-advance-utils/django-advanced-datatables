@@ -794,3 +794,87 @@ class TestDrawUrl:
         )
         assert response.status == 200
         assert response.json() == {"data": []}
+
+
+# ===========================================================================
+# A table is hidden, with a loading message, until it is built
+# ===========================================================================
+
+FIRST_TABLE = f"{BASE}/getting-started/first-table"
+PENDING = re.compile(r"(^|\s)datatable-pending(\s|$)")
+
+
+def hold_ready(page: Page):
+    """Hold jQuery's ready event, so the page stays as it is before its tables are built until
+    `jQuery.holdReady(false)` releases it. The tables are built in ready handlers."""
+    def append_hold(route):
+        response = route.fetch()
+        route.fulfill(response=response, body=response.text() + ";jQuery.holdReady(true);")
+
+    page.route(re.compile(r".*/ajax_helpers/js/jquery(\.min)?\.js(\?.*)?$"), append_hold)
+
+
+def assert_no_message(page: Page):
+    """No loading message shows. The message itself, not its wrapper: the wrapper has no height of its own, so
+    Playwright counts it hidden whatever its display."""
+    for message in page.locator(".datatable-loading-message").all():
+        expect(message).to_be_hidden()
+
+
+class TestTableWaitsToBeBuilt:
+    """`datatable-pending` hides a table until DataTables has built it, and the message straight
+    before it shows meanwhile. Run in the browser, since the rules are the behaviour."""
+
+    def open_held(self, page: Page):
+        hold_ready(page)
+        page.goto(FIRST_TABLE)
+        table = page.locator("#firsttable")
+        expect(table).to_have_class(PENDING)
+        return table
+
+
+    def test_hidden_with_a_message_until_built(self, page: Page):
+        table = self.open_held(page)
+        expect(table).to_have_css("visibility", "hidden")
+        expect(page.locator(".datatable-loading-message").first).to_be_visible()
+
+        page.evaluate("jQuery.holdReady(false)")
+        wait_for_datatable(page, "#firsttable")
+
+        expect(table).to_have_css("visibility", "visible")
+        assert_no_message(page)
+
+    def test_a_table_whose_set_up_fails_shows_bare_with_no_message(self, page: Page):
+        """Before the class came in, a failed set-up left the bare table showing. A spinner that
+        never stops would hide that anything failed."""
+        table = self.open_held(page)
+        page.evaluate("() => { django_datatables.PythonTable = function () { throw new Error('set-up failed') } }")
+        # jQuery reports a ready handler's error as the page's own, once the handlers have run.
+        with page.expect_event("pageerror") as error:
+            page.evaluate("jQuery.holdReady(false)")
+        assert "set-up failed" in str(error.value)
+
+        expect(table).not_to_have_class(PENDING)
+        expect(table).to_have_css("visibility", "visible")
+        assert_no_message(page)
+
+    def test_a_destroyed_table_shows_again(self, page: Page):
+        page.goto(FIRST_TABLE)
+        wait_for_datatable(page, "#firsttable")
+
+        page.evaluate("$('#firsttable').DataTable().destroy()")
+
+        expect(page.locator("#firsttable")).to_have_css("visibility", "visible")
+        assert_no_message(page)
+
+    def test_a_scrolling_table_and_its_copies_show_once_built(self, page: Page):
+        """With scrolling on, DataTables draws the header and footer in copies of the table, which copy its
+        classes; once built, every one of them shows."""
+        page.goto(f"{BASE}/getting-started/column-definitions")
+        wait_for_datatable(page)
+
+        tables = page.locator("table").all()
+        assert len(tables) > 1, "no scroll copies: the page no longer scrolls"
+        for table in tables:
+            expect(table).to_have_css("visibility", "visible")
+        assert_no_message(page)

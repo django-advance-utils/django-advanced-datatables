@@ -1,6 +1,12 @@
-{% spaceless %}
+{% load i18n %}{% spaceless %}
     <div id="{{ datatable.table_id }}-above"></div>
-    <table id="{{ datatable.table_id }}" class="{{ datatable.table_class }}" data-url="{{ request.path }}">
+    {% comment %}
+        While the table waits to be built it is hidden (datatable-pending) and this message shows. The message
+        must stay the element straight before the table: its stylesheet rule keys on that. A template that
+        copies this one needs the message and the class, and the try/finally below.
+    {% endcomment %}
+    <div class="datatable-loading" role="status"><div class="datatable-loading-message"><span class="datatable-loading-spinner" aria-hidden="true"></span>{% translate 'Loading' %}&hellip;</div></div>
+    <table id="{{ datatable.table_id }}" class="{{ datatable.table_class }} datatable-pending" data-url="{{ request.path }}">
         <thead>
         <tr{% if datatable.table_options.no_titles %} class="d-none"{% endif %}>
             {% for t in datatable.all_titles %}
@@ -26,9 +32,15 @@
 
     <script>
         $(document).ready(function () {
-            {% with moment_js=datatable.moment_formats_js %}{% if moment_js %}{{ moment_js }}{% endif %}{% endwith %}
-            {{ datatable.table_id }}_configuration = {{ datatable.col_def_str|safe }};
-            new django_datatables.PythonTable("{{ datatable.table_id }}", {{ datatable.table_id }}_configuration);
+            try {
+                {% with moment_js=datatable.moment_formats_js %}{% if moment_js %}{{ moment_js }}{% endif %}{% endwith %}
+                {{ datatable.table_id }}_configuration = {{ datatable.col_def_str|safe }};
+                new django_datatables.PythonTable("{{ datatable.table_id }}", {{ datatable.table_id }}_configuration);
+            } finally {
+                // No longer waiting, whatever happened: a table whose set-up threw shows bare rather than staying
+                // hidden under a message that never goes, and one destroyed later shows again.
+                $('#{{ datatable.table_id }}').removeClass('datatable-pending');
+            }
         })
         $('#{{ datatable.table_id }} [data-toggle="popover"]').popover({trigger:"hover"})
         $('#{{ datatable.table_id }}').keyup(function (event) {
