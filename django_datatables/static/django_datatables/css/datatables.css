@@ -347,6 +347,15 @@ table.datatable-pending:not(.dataTable) {
     animation: datatable-loading-spin 0.75s linear infinite;
 }
 
+/* The same spinner in the body of a table that asks for its rows by ajax, while the first of them are on their way:
+   filtered-datatable.js puts it in DataTables' loadingRecords text, which shows in the table's one empty cell. */
+.datatable-loading-records {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    opacity: 0.7;
+}
+
 @keyframes datatable-loading-spin {
     to {
         transform: rotate(360deg);

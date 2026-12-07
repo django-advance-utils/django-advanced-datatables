@@ -1153,6 +1153,23 @@ if (typeof django_datatables === 'undefined') {
             if (django_datatables.setup[html_id].datatable_setup != undefined){
                 Object.assign(dataTable_setup, django_datatables.setup[html_id].datatable_setup)
             }
+            if (dataTable_setup.ajax !== undefined) {
+                // The loading message before the table (table.html) goes as soon as DataTables has built it, but a
+                // table that asks for its rows by ajax is built empty and waits for them -- a second or more on a big
+                // table -- with DataTables' loadingRecords text in its body. That text takes the same spinner, so the
+                // wait reads as one. The spinner is added to whatever text DataTables has settled on -- the table's
+                // own, a translation file's (language.url) or the page's default -- so it is added at preInit, which
+                // comes after the translation file has loaded and before the first draw. Set here as the table's own
+                // text instead, it would win over the other two. An empty text stays empty. DataTables writes the
+                // text into the cell as html, so markup in it is kept as it was.
+                $('#' + this.table_id).one('preInit.dt', function (e, settings) {
+                    var loading = settings.oLanguage.sLoadingRecords
+                    if (loading) {
+                        settings.oLanguage.sLoadingRecords = '<span class="datatable-loading-records">' +
+                            '<span class="datatable-loading-spinner" aria-hidden="true"></span>' + loading + '</span>'
+                    }
+                })
+            }
             if (typeof (tablesetup.tableOptions.rowGroup) != 'undefined') {
                 dataTable_setup['rowGroup'] =
                     {
@@ -1190,6 +1207,12 @@ if (typeof django_datatables === 'undefined') {
                 // DataTables fires xhr.dt with no json when the request was aborted or failed --
                 // a page that moves on mid-load aborts it -- and there is nothing to act on.
                 if (!json) {
+                    // A first load that failed leaves the loading row in place, so its spinner stops: nothing more
+                    // is on its way. An aborted request is left alone, since ajax.reload() aborts one only to send
+                    // another; it is still the aborted request DataTables passes here.
+                    if (!xhr || xhr.statusText !== 'abort') {
+                        $(this).find('tbody .datatable-loading-spinner').remove();
+                    }
                     return;
                 }
                 if (json.ajax_commands != undefined){
