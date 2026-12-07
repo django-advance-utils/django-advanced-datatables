@@ -1153,6 +1153,21 @@ if (typeof django_datatables === 'undefined') {
             if (django_datatables.setup[html_id].datatable_setup != undefined){
                 Object.assign(dataTable_setup, django_datatables.setup[html_id].datatable_setup)
             }
+            if (dataTable_setup.ajax !== undefined) {
+                // The loading message before the table (table.html) goes as soon as DataTables has built it, but a
+                // table that asks for its rows by ajax is built empty and waits for them -- a second or more on a big
+                // table -- with DataTables' loadingRecords text in its body. That text takes the same spinner, so the
+                // wait reads as one. A table's own text (language.loadingRecords) keeps its words; an empty one stays
+                // empty. DataTables writes the text into the cell as html, so markup in it is kept as it was.
+                var language = Object.assign({}, dataTable_setup.language)
+                var loading = language.loadingRecords !== undefined ? language.loadingRecords
+                    : $.fn.dataTable.defaults.oLanguage.sLoadingRecords
+                if (loading) {
+                    language.loadingRecords = '<span class="datatable-loading-records">' +
+                        '<span class="datatable-loading-spinner" aria-hidden="true"></span>' + loading + '</span>'
+                    dataTable_setup.language = language
+                }
+            }
             if (typeof (tablesetup.tableOptions.rowGroup) != 'undefined') {
                 dataTable_setup['rowGroup'] =
                     {
