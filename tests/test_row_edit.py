@@ -23,9 +23,11 @@ from ajax_helpers.mixins import AjaxHelpers  # noqa: E402
 from django.contrib.auth.models import AnonymousUser, User  # noqa: E402
 from django.core.exceptions import PermissionDenied  # noqa: E402
 from django.core.management import call_command  # noqa: E402
+from django.db.models import Count, Q  # noqa: E402
 from django.http import Http404  # noqa: E402
 from django.test import RequestFactory  # noqa: E402
 
+from django_datatables.columns import ColumnBase  # noqa: E402
 from django_datatables.datatables import DatatableView  # noqa: E402
 
 FIRST_NAME, LAST_NAME = 1, 2
@@ -125,3 +127,170 @@ def test_an_unknown_table_is_not_found(people, view):
         edit(view, people['shown'], FIRST_NAME, 'Changed', table_id='another')
 
     assert fresh(people['shown']) == ('Ann', 'Shown')
+
+
+def page(view_class):
+    built = view_class()
+    built.request = RequestFactory().post('/')
+    built.request.user = AnonymousUser()
+    built.add_tables()
+    return built
+
+
+def reply(response):
+    return json.loads(response.content)[0]
+
+
+class HookedPeople(EditablePeople):
+    """Set up by its own ``setup_<table_id>`` hook rather than ``setup_table``."""
+
+    @staticmethod
+    def setup_table(table):
+        pass
+
+    def setup_hookedpeople(self, table):
+        EditablePeople.setup_table(table)
+
+
+def test_a_table_set_up_by_its_own_hook_is_edited(people):
+    response = edit(page(HookedPeople), people['shown'], FIRST_NAME, 'Anne', table_id='hookedpeople')
+
+    assert reply(response)['data'][:2] == [people['shown'].pk, 'Anne']
+    assert fresh(people['shown']) == ('Anne', 'Shown')
+
+
+class QFilteredPeople(EditablePeople):
+    @staticmethod
+    def setup_table(table):
+        EditablePeople.setup_table(table)
+        table.filter = Q(is_staff=True)
+
+
+def test_a_table_with_a_q_filter_saves_and_answers_with_the_row(people):
+    response = edit(page(QFilteredPeople), people['shown'], FIRST_NAME, 'Anne', table_id='qfilteredpeople')
+
+    assert reply(response)['function'] == 'refresh_row'
+    assert fresh(people['shown']) == ('Anne', 'Shown')
+
+
+class SharedFilterPeople(EditablePeople):
+    """Hands every table the same filter dict, as a class attribute."""
+
+    shared_filter = {'is_staff': True}
+
+    def setup_table(self, table):
+        EditablePeople.setup_table(table)
+        table.filter = self.shared_filter
+
+
+def test_the_tables_filter_keeps_no_row_id_after_an_edit(people):
+    other = User.objects.create(username='other', first_name='Di', last_name='Shown', is_staff=True)
+
+    edit(page(SharedFilterPeople), people['shown'], FIRST_NAME, 'Anne', table_id='sharedfilterpeople')
+    edit(page(SharedFilterPeople), other, FIRST_NAME, 'Dee', table_id='sharedfilterpeople')
+
+    assert SharedFilterPeople.shared_filter == {'is_staff': True}
+    assert fresh(people['shown']) == ('Anne', 'Shown')
+    assert fresh(other) == ('Dee', 'Shown')
+
+
+class APeople(EditablePeople):
+    @staticmethod
+    def setup_table(table):
+        EditablePeople.setup_table(table)
+        table.filter = {'is_staff': True, 'first_name__startswith': 'A'}
+
+
+def test_an_edit_that_takes_the_row_out_of_the_table_answers_null(people):
+    response = edit(page(APeople), people['shown'], FIRST_NAME, 'Zed', table_id='apeople')
+
+    assert reply(response)['function'] == 'null'
+    assert fresh(people['shown']) == ('Zed', 'Shown')
+
+
+class NarrowedPeople(EditablePeople):
+    """Narrows its rows in ``get_table_query``, which the page's rows come from."""
+
+    def get_table_query(self, table, **kwargs):
+        return table.get_query(**kwargs).exclude(first_name='Ann')
+
+
+def test_a_row_the_views_table_query_leaves_out_is_not_found(people):
+    other = User.objects.create(username='other', first_name='Di', last_name='Shown', is_staff=True)
+
+    with pytest.raises(Http404):
+        edit(page(NarrowedPeople), people['shown'], FIRST_NAME, 'Changed', table_id='narrowedpeople')
+    edit(page(NarrowedPeople), other, FIRST_NAME, 'Dee', table_id='narrowedpeople')
+
+    assert fresh(people['shown']) == ('Ann', 'Shown')
+    assert fresh(other) == ('Dee', 'Shown')
+
+
+class ListedPeople(EditablePeople):
+    """Hands the page its rows as a list."""
+
+    def get_table_query(self, table, **kwargs):
+        return list(table.get_query(**kwargs))
+
+
+def test_rows_a_view_hands_over_as_a_list_are_searched_by_id(people):
+    edit(page(ListedPeople), people['shown'], FIRST_NAME, 'Anne', table_id='listedpeople')
+    with pytest.raises(Http404):
+        edit(page(ListedPeople), people['filtered'], FIRST_NAME, 'Changed', table_id='listedpeople')
+
+    assert fresh(people['shown']) == ('Anne', 'Shown')
+    assert fresh(people['filtered']) == ('Bob', 'Other')
+
+
+class CountedPeople(EditablePeople):
+    """A table whose rows collapse into an aggregate."""
+
+    @staticmethod
+    def setup_table(table):
+        EditablePeople.setup_table(table)
+        table.add_columns(ColumnBase(column_name='people', field='people_n', calculated=True,
+                                     aggregations={'people_n': Count('id')}))
+
+
+def test_a_table_whose_rows_are_aggregated_holds_no_row_to_edit(people):
+    with pytest.raises(Http404):
+        edit(page(CountedPeople), people['shown'], FIRST_NAME, 'Changed', table_id='countedpeople')
+
+    assert fresh(people['shown']) == ('Ann', 'Shown')
+
+
+@pytest.mark.parametrize('table_id', [['editablepeople'], {'id': 1}, 7])
+def test_a_table_id_that_is_not_a_string_is_not_found(people, view, table_id):
+    with pytest.raises(Http404):
+        edit(view, people['shown'], FIRST_NAME, 'Changed', table_id=table_id)
+
+    assert fresh(people['shown']) == ('Ann', 'Shown')
+
+
+def test_a_refresh_answers_null_for_a_row_the_views_filter_leaves_out(people, view):
+    response = view.row_refresh(table_id='editablepeople', row_no=f'i{people["view_filtered"].pk}')
+
+    assert reply(response)['function'] == 'null'
+
+
+def test_a_refresh_answers_null_for_a_row_the_tables_filter_leaves_out(people, view):
+    response = view.row_refresh(row_no=f'i{people["filtered"].pk}')
+
+    assert reply(response)['function'] == 'null'
+
+
+def test_a_refresh_sends_a_row_the_table_shows(people):
+    response = page(HookedPeople).row_refresh(row_no=f'i{people["shown"].pk}')
+
+    assert reply(response)['function'] == 'refresh_row'
+    assert reply(response)['data'][:3] == [people['shown'].pk, 'Ann', 'Shown']
+
+
+@pytest.mark.parametrize('row_no', ['7', 'i-1', None])
+def test_a_refresh_answers_null_for_a_row_id_that_is_not_one(people, view, row_no):
+    assert reply(view.row_refresh(row_no=row_no))['function'] == 'null'
+
+
+@pytest.mark.parametrize('table_id', ['another', ['editablepeople']])
+def test_a_refresh_answers_null_for_a_table_the_view_does_not_have(people, view, table_id):
+    assert reply(view.row_refresh(table_id=table_id, row_no=f'i{people["shown"].pk}'))['function'] == 'null'

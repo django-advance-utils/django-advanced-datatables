@@ -34,10 +34,11 @@ class DatatableView(TemplateView):
 
         The table, the column's index and the row's id all come from the page, so each is checked against the table,
         set up as it is drawn, before a row is read. A column the table did not make editable is refused (403), and a
-        row outside the table's query - its filters, exclude and ``view_filter`` - is not found (404), as an unknown
-        table is not.
+        row outside the rows the page's table is drawn from - the view's ``get_table_query``, with the table's filters,
+        exclude and ``view_filter`` - is not found (404), as an unknown table is not. The row comes back as
+        ``refresh_row`` reads it, or as ``null`` when the edit took it out of the table.
         """
-        table = self.tables.get(kwargs.get('table_id'))
+        table = self.table_named(kwargs.get('table_id'))
         if table is None:
             raise Http404('No such table')
         self.setup_tables(table_id=table.table_id)
@@ -46,7 +47,7 @@ class DatatableView(TemplateView):
         if column is None:
             raise PermissionDenied('The column is not editable')
         row_id = table.parse_row_id(kwargs.get('row_no'))
-        if row_id is None or not table.shows_row(row_id):
+        if row_id is None or not self.row_in_table(table, row_id):
             raise Http404('No such row in the table')
         row_object = table.model.objects.get(pk=row_id)
         row_data = json.loads(kwargs['row_data'])
@@ -54,17 +55,38 @@ class DatatableView(TemplateView):
         return table.refresh_row(self.request, kwargs['row_no'])
 
     def row_refresh(self, **kwargs):
-        table_id = kwargs.get('table_id', list(self.tables.keys())[0])
-        self.setup_table(self.tables[table_id])
-        return self.tables[table_id].refresh_row(self.request, kwargs['row_no'])
-
-    def row_refresh_many(self, **kwargs):
-        table_id = kwargs.get('table_id') or next(iter(self.tables), None)
-        table = self.tables.get(table_id)
+        """Re-render one row: the ``{row: 'refresh'}`` command. The table is set up as it is drawn
+        (``setup_tables``, so ``setup_<table_id>`` and ``view_filter`` apply), and a row outside the rows the page's
+        table is drawn from, a row id that is not one, or a table this view does not have answers ``null``."""
+        table = self.table_named(kwargs.get('table_id') or next(iter(self.tables), None))
         if table is None:
             return self.command_response('null')
-        self.setup_tables(table_id)
+        self.setup_tables(table_id=table.table_id)
+        row_id = table.parse_row_id(kwargs.get('row_no'))
+        if row_id is None or not self.row_in_table(table, row_id):
+            return self.command_response('null')
+        return table.refresh_row(self.request, kwargs['row_no'])
+
+    def row_refresh_many(self, **kwargs):
+        table = self.table_named(kwargs.get('table_id') or next(iter(self.tables), None))
+        if table is None:
+            return self.command_response('null')
+        self.setup_tables(table.table_id)
         return table.refresh_rows(self.request, kwargs.get('row_nos'))
+
+    def table_named(self, table_id):
+        """The view's table with this id, or None: an id from the page may be anything, a list included."""
+        return self.tables.get(table_id) if isinstance(table_id, str) else None
+
+    def row_in_table(self, table, pk):
+        """Whether the rows the page's table is drawn from - the view's ``get_table_query``, as a ``datatable_data``
+        load reads it, with ``max_records`` off - include the row with this primary key. Call it once the table is set
+        up (``setup_tables``)."""
+        max_records, table.max_records = table.max_records, None
+        try:
+            return table.query_has_row(self.get_table_query(table, **(getattr(self, 'kwargs', None) or {})), pk)
+        finally:
+            table.max_records = max_records
 
     def view_filter(self, query, table):
         if hasattr(table.model, 'query_filter'):
