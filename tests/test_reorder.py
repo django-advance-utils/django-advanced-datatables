@@ -271,3 +271,63 @@ def test_the_view_reads_a_drag_in_its_row_order():
 
     v.datatable_sort(table_id='stageorderbyname', sort=sort_data(b, a))
     assert shown(('order', 'name')) == ['b', 'a']
+
+
+def test_a_drag_writes_only_the_rows_it_is_given():
+    a, b, c = make('a', 'b', 'c')
+
+    reorder(Stage, 'order', [[2, a.pk], [1, b.pk], [0, c.pk]], queryset=Stage.objects.exclude(name='c'))
+
+    assert dict(Stage.objects.values_list('name', 'order')) == {'a': 2, 'b': 1, 'c': 0}
+    Stage.objects.filter(name='c').update(order=5)
+    reorder(Stage, 'order', [[0, c.pk]], queryset=Stage.objects.exclude(name='c'))
+    assert Stage.objects.get(name='c').order == 5
+
+
+class FirstTwoStages(StageOrder):
+    """A table showing only some of the model's rows."""
+
+    @staticmethod
+    def setup_table(table):
+        table.filter = {'name__in': ['a', 'b']}
+
+
+class StagesBarOne(StageOrder):
+    def view_filter(self, query, table):
+        return query.exclude(name='c')
+
+
+class NarrowedStages(StageOrder):
+    def get_table_query(self, table, **kwargs):
+        return table.get_query(**kwargs).exclude(name='c')
+
+
+class ListedStages(FirstTwoStages):
+    def get_table_query(self, table, **kwargs):
+        return list(table.get_query(**kwargs))
+
+
+def built(view_class):
+    v = view_class()
+    v.request = SimpleNamespace(user=None)
+    v.tables = {}
+    v.add_tables()
+    return v
+
+
+@pytest.mark.parametrize('view_class', [FirstTwoStages, StagesBarOne, NarrowedStages, ListedStages])
+def test_a_drag_naming_a_row_the_table_does_not_show_leaves_it_as_it_is(view_class):
+    a, b, c = make('a', 'b', 'c')
+    Stage.objects.filter(pk=c.pk).update(order=7)
+
+    built(view_class).datatable_sort(table_id=view_class.__name__.lower(), sort=[[0, c.pk], [1, b.pk], [2, a.pk]])
+
+    assert dict(Stage.objects.values_list('name', 'order')) == {'a': 2, 'b': 1, 'c': 7}
+
+
+def test_a_drag_of_the_rows_the_table_shows_is_saved():
+    a, b, c = make('a', 'b', 'c')
+
+    built(FirstTwoStages).datatable_sort(table_id='firsttwostages', sort=sort_data(b, a))
+
+    assert dict(Stage.objects.values_list('name', 'order')) == {'a': 1, 'b': 0, 'c': 0}

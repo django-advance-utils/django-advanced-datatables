@@ -546,6 +546,16 @@ class DatatableTable:
         finally:
             self.max_records = max_records
 
+    def query_pks(self, query):
+        """The primary keys of the rows ``query`` - the table's rows as its query or a view's ``get_table_query``
+        gives them - holds: a subquery for an unsliced queryset, otherwise a list read from its rows by the id column
+        (or their ``pk``, for a table with none), so rows collapsed into aggregates give none."""
+        if isinstance(query, models.QuerySet) and not query.query.is_sliced and not query.query.combinator:
+            return query.values('pk')
+        id_column = self.setup_column_id()
+        key = id_column.field if id_column is not None else 'pk'
+        return [row[key] for row in query if isinstance(row, dict) and row.get(key) is not None]
+
     def query_has_row(self, query, pk):
         """Whether ``query`` - the table's rows as its query or a view's ``get_table_query`` gives them - holds the
         row with this primary key.

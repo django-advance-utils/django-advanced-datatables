@@ -78,15 +78,24 @@ class DatatableView(TemplateView):
         """The view's table with this id, or None: an id from the page may be anything, a list included."""
         return self.tables.get(table_id) if isinstance(table_id, str) else None
 
+    def table_query(self, table):
+        """The rows the page's table is drawn from: the view's ``get_table_query``, as a ``datatable_data`` load reads
+        it, with ``max_records`` off. Call it once the table is set up (``setup_tables``)."""
+        max_records, table.max_records = table.max_records, None
+        try:
+            return self.get_table_query(table, **(getattr(self, 'kwargs', None) or {}))
+        finally:
+            table.max_records = max_records
+
+    def table_rows(self, table):
+        """The table's model's rows the page's table is drawn from (``table_query``), as a queryset of the model."""
+        return table.model.objects.filter(pk__in=table.query_pks(self.table_query(table)))
+
     def row_in_table(self, table, pk):
         """Whether the rows the page's table is drawn from - the view's ``get_table_query``, as a ``datatable_data``
         load reads it, with ``max_records`` off - include the row with this primary key. Call it once the table is set
         up (``setup_tables``)."""
-        max_records, table.max_records = table.max_records, None
-        try:
-            return table.query_has_row(self.get_table_query(table, **(getattr(self, 'kwargs', None) or {})), pk)
-        finally:
-            table.max_records = max_records
+        return table.query_has_row(self.table_query(table), pk)
 
     def view_filter(self, query, table):
         if hasattr(table.model, 'query_filter'):
