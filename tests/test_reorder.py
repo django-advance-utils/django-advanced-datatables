@@ -307,6 +307,23 @@ class ListedStages(FirstTwoStages):
         return list(table.get_query(**kwargs))
 
 
+class SlicedStages(StageOrder):
+    def get_table_query(self, table, **kwargs):
+        return table.get_query(**kwargs)[:2]
+
+
+class CombinedStages(StageOrder):
+    """A second column, so the union's sub-select is wider than the one column a pk__in may take."""
+
+    @staticmethod
+    def setup_table(table):
+        table.add_columns('name')
+
+    def get_table_query(self, table, **kwargs):
+        query = table.get_query(**kwargs).order_by()
+        return query.filter(name='a').union(query.filter(name='b'))
+
+
 def built(view_class):
     v = view_class()
     v.request = SimpleNamespace(user=None)
@@ -315,7 +332,8 @@ def built(view_class):
     return v
 
 
-@pytest.mark.parametrize('view_class', [FirstTwoStages, StagesBarOne, NarrowedStages, ListedStages])
+@pytest.mark.parametrize('view_class', [FirstTwoStages, StagesBarOne, NarrowedStages, ListedStages,
+                                        SlicedStages, CombinedStages])
 def test_a_drag_naming_a_row_the_table_does_not_show_leaves_it_as_it_is(view_class):
     a, b, c = make('a', 'b', 'c')
     Stage.objects.filter(pk=c.pk).update(order=7)

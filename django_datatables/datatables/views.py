@@ -47,7 +47,7 @@ class DatatableView(TemplateView):
         if column is None:
             raise PermissionDenied('The column is not editable')
         row_id = table.parse_row_id(kwargs.get('row_no'))
-        if row_id is None or not self.row_in_table(table, row_id):
+        if row_id is None or not self.table_shows_row(table, row_id):
             raise Http404('No such row in the table')
         row_object = table.model.objects.get(pk=row_id)
         row_data = json.loads(kwargs['row_data'])
@@ -63,16 +63,24 @@ class DatatableView(TemplateView):
             return self.command_response('null')
         self.setup_tables(table_id=table.table_id)
         row_id = table.parse_row_id(kwargs.get('row_no'))
-        if row_id is None or not self.row_in_table(table, row_id):
+        if row_id is None or not self.table_shows_row(table, row_id):
             return self.command_response('null')
         return table.refresh_row(self.request, kwargs['row_no'])
 
     def row_refresh_many(self, **kwargs):
+        """Re-render many rows: the ``{row: 'refresh_many'}`` command. As ``row_refresh``, only rows the page's table
+        is drawn from (``table_rows``) are sent; the others, and ids that are not one, are left out."""
         table = self.table_named(kwargs.get('table_id') or next(iter(self.tables), None))
         if table is None:
             return self.command_response('null')
         self.setup_tables(table.table_id)
-        return table.refresh_rows(self.request, kwargs.get('row_nos'))
+        row_nos = kwargs.get('row_nos')
+        if not isinstance(row_nos, (list, tuple)):
+            row_nos = ()
+        row_nos = [row_no for row_no in row_nos if isinstance(row_no, str)]
+        ids = {pk for pk in map(table.parse_row_id, row_nos) if pk is not None}
+        shown = set(self.table_rows(table).filter(pk__in=ids).values_list('pk', flat=True)) if ids else set()
+        return table.refresh_rows(self.request, [row_no for row_no in row_nos if table.parse_row_id(row_no) in shown])
 
     def table_named(self, table_id):
         """The view's table with this id, or None: an id from the page may be anything, a list included."""
@@ -91,7 +99,7 @@ class DatatableView(TemplateView):
         """The table's model's rows the page's table is drawn from (``table_query``), as a queryset of the model."""
         return table.model.objects.filter(pk__in=table.query_pks(self.table_query(table)))
 
-    def row_in_table(self, table, pk):
+    def table_shows_row(self, table, pk):
         """Whether the rows the page's table is drawn from - the view's ``get_table_query``, as a ``datatable_data``
         load reads it, with ``max_records`` off - include the row with this primary key. Call it once the table is set
         up (``setup_tables``)."""

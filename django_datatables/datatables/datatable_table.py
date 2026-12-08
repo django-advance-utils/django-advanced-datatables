@@ -539,7 +539,7 @@ class DatatableTable:
     def shows_row(self, pk):
         """Whether the table's own query - its filters, exclude, ``extra_filters`` and ``view_filter`` - gives the row
         with this primary key, so that a row edit acts only on a row the table could have drawn. A view that narrows
-        the rows further in ``get_table_query`` asks ``DatatableView.row_in_table`` instead."""
+        the rows further in ``get_table_query`` asks ``DatatableView.table_shows_row`` instead."""
         max_records, self.max_records = self.max_records, None
         try:
             return self.query_has_row(self.get_query(), pk)

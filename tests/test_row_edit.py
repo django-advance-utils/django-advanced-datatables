@@ -294,3 +294,59 @@ def test_a_refresh_answers_null_for_a_row_id_that_is_not_one(people, view, row_n
 @pytest.mark.parametrize('table_id', ['another', ['editablepeople']])
 def test_a_refresh_answers_null_for_a_table_the_view_does_not_have(people, view, table_id):
     assert reply(view.row_refresh(table_id=table_id, row_no=f'i{people["shown"].pk}'))['function'] == 'null'
+
+
+class SlicedPeople(EditablePeople):
+    def get_table_query(self, table, **kwargs):
+        return table.get_query(**kwargs).order_by('id')[:1]
+
+
+class CombinedPeople(EditablePeople):
+    def get_table_query(self, table, **kwargs):
+        query = table.get_query(**kwargs).order_by()
+        return query.union(query)
+
+
+@pytest.mark.parametrize('view_class', [SlicedPeople, CombinedPeople])
+def test_rows_a_view_hands_over_sliced_or_combined_are_searched_by_id(people, view_class):
+    response = edit(page(view_class), people['shown'], FIRST_NAME, 'Anne', table_id=view_class.__name__.lower())
+
+    assert reply(response)['function'] == 'refresh_row'
+    assert fresh(people['shown']) == ('Anne', 'Shown')
+
+
+def test_a_row_past_the_slice_a_view_hands_over_is_not_found(people):
+    other = User.objects.create(username='other', first_name='Di', last_name='Shown', is_staff=True)
+
+    with pytest.raises(Http404):
+        edit(page(SlicedPeople), other, FIRST_NAME, 'Changed', table_id='slicedpeople')
+
+    assert fresh(other) == ('Di', 'Shown')
+
+
+def test_a_refresh_answers_null_for_a_row_the_views_table_query_leaves_out(people):
+    response = page(NarrowedPeople).row_refresh(row_no=f'i{people["shown"].pk}')
+
+    assert reply(response)['function'] == 'null'
+
+
+def test_a_refresh_of_many_rows_sends_only_rows_the_table_shows(people):
+    other = User.objects.create(username='other', first_name='Di', last_name='Shown', is_staff=True)
+    row_nos = [f'i{people["shown"].pk}', f'i{other.pk}', f'i{people["filtered"].pk}',
+               f'i{people["view_filtered"].pk}', 'x1', 7]
+
+    command = reply(page(NarrowedPeople).row_refresh_many(row_nos=row_nos))
+
+    assert command['function'] == 'refresh_rows'
+    assert list(command['rows']) == [f'i{other.pk}']
+
+
+@pytest.mark.parametrize('row_nos', [None, 'i1', {'i1': 1}])
+def test_a_refresh_of_many_rows_with_no_list_sends_none(people, view, row_nos):
+    assert reply(view.row_refresh_many(row_nos=row_nos))['rows'] == {}
+
+
+def test_the_only_row_commands_are_the_row_handlers():
+    """AjaxHelpers answers ``{row: '<name>'}`` with the view's ``row_<name>``, so no helper takes the prefix."""
+    assert {name for name in dir(DatatableView) if name.startswith('row_')} == {
+        'row_edit', 'row_refresh', 'row_refresh_many', 'row_column'}
