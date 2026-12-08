@@ -261,6 +261,8 @@ def setup_table(table):
     table.edit_options = {'company__name': {'select2': True}}
 ```
 
+The view's `row_edit` saves an edited cell only in a column listed in `edit_fields`, and only on a row the table's own query gives -- its filters, exclude and `view_filter` -- since the column and the row both arrive from the page. Any other column is refused (403), and any other row is not found (404).
+
 ### Row Actions (AJAX Commands)
 
 Handle row-level actions from buttons:

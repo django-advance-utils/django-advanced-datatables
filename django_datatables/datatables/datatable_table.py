@@ -504,6 +504,32 @@ class DatatableTable:
     def refresh_row(self, request, row_id):
         return JsonResponse([self.refresh_row_command(request, row_id)], safe=False)
 
+    def editable_column(self, index):
+        """The column at this index when the table made it editable in place (``edit_fields``), else None.
+
+        Every column has ``alter_object``, so a row edit must ask first: only the columns in ``edit_fields`` are drawn
+        with an input, and the index arrives from the page."""
+        try:
+            index = int(index)
+        except (TypeError, ValueError):
+            return None
+        if not 0 <= index < len(self.columns):
+            return None
+        column = self.columns[index]
+        return column if column.column_name in self.edit_fields else None
+
+    def shows_row(self, pk):
+        """Whether the table's query - its filters, exclude, ``extra_filters`` and ``view_filter`` - gives the row
+        with this primary key, so that a row edit acts only on a row the table could have drawn."""
+        table_filter, max_records = self.filter, self.max_records
+        self.max_records = None
+        try:
+            self.filter = convert_to_q(table_filter) & models.Q(pk=pk)
+            query = self.get_query()
+            return query.exists() if hasattr(query, 'exists') else bool(query)
+        finally:
+            self.filter, self.max_records = table_filter, max_records
+
     MAX_ROW_ID = 2 ** 63 - 1
     REFRESH_BATCH_SIZE = 500
 

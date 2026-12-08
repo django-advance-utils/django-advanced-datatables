@@ -1,7 +1,8 @@
 import json
 
 from ajax_helpers.utils import is_ajax, ajax_command
-from django.http import HttpResponse
+from django.core.exceptions import PermissionDenied
+from django.http import Http404, HttpResponse
 from django.http.response import HttpResponseBase
 from django.views.generic import TemplateView
 
@@ -29,11 +30,27 @@ class DatatableView(TemplateView):
         self.dispatch_context = None
 
     def row_edit(self, **kwargs):
-        row_data = json.loads(kwargs.pop('row_data'))
-        table = self.tables[kwargs['table_id']]
-        row_object = table.model.objects.get(pk=kwargs['row_no'][1:])
-        self.setup_table(table)
-        table.columns[kwargs['changed'][0]].alter_object(row_object, row_data[kwargs['changed'][0]])
+        """Save a cell edited in place: a column the table made editable (``edit_fields``), on a row the table shows.
+
+        The table, the column's index and the row's id all come from the page, so each is checked against the table,
+        set up as it is drawn, before a row is read. A column the table did not make editable is refused (403), and a
+        row outside the table's query - its filters, exclude and ``view_filter`` - is not found (404), as an unknown
+        table is not.
+        """
+        table = self.tables.get(kwargs.get('table_id'))
+        if table is None:
+            raise Http404('No such table')
+        self.setup_tables(table_id=table.table_id)
+        changed = (kwargs.get('changed') or [None])[0]
+        column = table.editable_column(changed)
+        if column is None:
+            raise PermissionDenied('The column is not editable')
+        row_id = table.parse_row_id(kwargs.get('row_no'))
+        if row_id is None or not table.shows_row(row_id):
+            raise Http404('No such row in the table')
+        row_object = table.model.objects.get(pk=row_id)
+        row_data = json.loads(kwargs['row_data'])
+        column.alter_object(row_object, row_data[int(changed)])
         return table.refresh_row(self.request, kwargs['row_no'])
 
     def row_refresh(self, **kwargs):
