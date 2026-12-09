@@ -23,7 +23,7 @@ from ajax_helpers.mixins import AjaxHelpers  # noqa: E402
 from django.contrib.auth.models import AnonymousUser, User  # noqa: E402
 from django.core.exceptions import PermissionDenied  # noqa: E402
 from django.core.management import call_command  # noqa: E402
-from django.db import connection  # noqa: E402
+from django.db import connection, models  # noqa: E402
 from django.db.models import Count, Q  # noqa: E402
 from django.http import Http404  # noqa: E402
 from django.test import RequestFactory  # noqa: E402
@@ -376,3 +376,61 @@ def test_a_refresh_of_rows_a_view_hands_over_as_a_list_sends_only_the_posted_key
 
     assert list(reply(response)['rows']) == [f'i{people["shown"].pk}']
     assert most < 20
+
+
+class ListedPeopleBarOne(EditablePeople):
+    """Hands the page its rows as a list, leaving out one the table's own query gives."""
+
+    def get_table_query(self, table, **kwargs):
+        return [row for row in table.get_query(**kwargs) if row['first_name'] != 'Di']
+
+
+def test_a_refresh_of_many_rows_leaves_out_a_row_only_the_views_list_drops(people):
+    other = User.objects.create(username='other', first_name='Di', last_name='Shown', is_staff=True)
+    row_nos = [f'i{people["shown"].pk}', f'i{other.pk}']
+
+    command = reply(page(ListedPeopleBarOne).row_refresh_many(row_nos=row_nos))
+
+    assert list(command['rows']) == [f'i{people["shown"].pk}']
+
+
+class Code(models.Model):
+    """A table whose primary key is text, here holding digits."""
+
+    id = models.CharField(primary_key=True, max_length=10)
+    name = models.CharField(max_length=20)
+
+    class Meta:
+        app_label = 'django_datatables'
+
+
+@pytest.fixture
+def codes():
+    with connection.schema_editor() as editor:
+        editor.create_model(Code)
+    Code.objects.bulk_create([Code(id='5', name='five'), Code(id='7', name='seven')])
+    yield
+    with connection.schema_editor() as editor:
+        editor.delete_model(Code)
+
+
+class Codes(AjaxHelpers, DatatableView):
+    model = Code
+    ajax_commands = ['row']
+
+    @staticmethod
+    def setup_table(table):
+        table.add_columns('id', 'name')
+
+
+class ListedCodes(Codes):
+    def get_table_query(self, table, **kwargs):
+        return list(table.get_query(**kwargs))
+
+
+@pytest.mark.parametrize('view_class', [Codes, ListedCodes])
+def test_rows_whose_key_is_text_holding_digits_are_refreshed(codes, view_class):
+    """A row id is read as a number, and the database hands back a text key as text: the two are compared as the key
+    field reads them."""
+    assert reply(page(view_class).row_refresh(row_no='i5'))['function'] == 'refresh_row'
+    assert sorted(reply(page(view_class).row_refresh_many(row_nos=['i5', 'i7', 'i9']))['rows']) == ['i5', 'i7']

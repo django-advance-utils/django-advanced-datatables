@@ -99,14 +99,17 @@ class DatatableView(TemplateView):
         table is set up (``setup_tables``).
 
         Only these keys go to the database. Rows a view hands over as a list are searched here, rather than sending
-        every row's key back in one statement, which for a long list runs past the database's limit on parameters."""
+        every row's key back in one statement, which for a long list runs past the database's limit on parameters.
+        Keys are compared as the primary key field reads them (the table's ``pk_value``), so a ``CharField`` key
+        holding digits matches the number a row id is read as, and are handed back as the caller gave them."""
         pks = set(pks)
         if not pks:
             return set()
         held = table.query_pks(self.table_query(table))
-        if isinstance(held, list):
-            return pks & set(held)
-        return set(table.model.objects.filter(pk__in=pks).filter(pk__in=held).values_list('pk', flat=True))
+        if not isinstance(held, list):
+            held = table.model.objects.filter(pk__in=pks).filter(pk__in=held).values_list('pk', flat=True)
+        found = {table.pk_value(pk) for pk in held} - {None}
+        return {pk for pk in pks if table.pk_value(pk) in found}
 
     def table_shows_row(self, table, pk):
         """Whether the rows the page's table is drawn from - the view's ``get_table_query``, as a ``datatable_data``

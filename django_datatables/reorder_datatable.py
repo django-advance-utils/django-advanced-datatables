@@ -133,21 +133,24 @@ class ReorderDatatableView(DatatableView):
         # Set up as it is drawn, so a drag writes only the rows the table shows: the pks come from the page.
         self.setup_tables(table_id=table.table_id)
         sort = kwargs.get('sort')
-        shown = self.shown_pks(table, self.sort_pks(table.model, sort))
+        shown = self.shown_pks(table, self.sort_pks(table, sort))
         reorder(table.model, table.order_field, sort, order_by=table.row_order,
                 queryset=table.model.objects.filter(pk__in=shown))
         # noinspection PyUnresolvedReferences
         return self.command_response('reload_table', table_id=kwargs['table_id'])
 
     @staticmethod
-    def sort_pks(model, sort_data):
-        """The primary keys a drag's ``[position, pk]`` pairs name, as far as they can be read. ``reorder`` checks the
+    def sort_pks(table, sort_data):
+        """The primary keys a drag's ``[position, pk]`` pairs name, read by the table's ``pk_value``, as far as they
+        can be read: a pair that is not one, or names a key that is not one, is skipped. ``reorder`` checks the
         payload itself, and writes nothing for one it cannot read."""
         pks = set()
         for pair in sort_data if isinstance(sort_data, (list, tuple)) else ():
             try:
-                pks.add(model._meta.pk.to_python(pair[1]))
-            except (TypeError, ValueError, OverflowError, LookupError, ValidationError):
+                pk = table.pk_value(pair[1])
+                if pk is not None:
+                    pks.add(pk)
+            except (TypeError, LookupError):
                 continue
         return pks
 

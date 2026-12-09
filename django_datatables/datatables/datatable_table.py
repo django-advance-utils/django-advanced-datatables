@@ -5,6 +5,7 @@ from inspect import isclass
 from typing import TypeVar, Dict
 
 from ajax_helpers.utils import random_string
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.http import HttpResponse, JsonResponse
 from django.template.loader import render_to_string
@@ -566,9 +567,20 @@ class DatatableTable:
         if isinstance(query, models.QuerySet) and not query.query.is_sliced and not query.query.combinator:
             return query.filter(pk=pk).exists()
         id_column = self.setup_column_id()
-        if id_column is None:
+        pk = self.pk_value(pk)
+        if id_column is None or pk is None:
             return False
-        return any(isinstance(row, dict) and row.get(id_column.field) == pk for row in query)
+        return any(isinstance(row, dict) and self.pk_value(row.get(id_column.field)) == pk for row in query)
+
+    def pk_value(self, pk):
+        """``pk`` as the model's primary key field reads it, or None where it cannot be read. A row id from the page
+        is read as a number, and the database hands back a ``CharField`` key as text, so keys are compared this way."""
+        if self.model is None:
+            return pk
+        try:
+            return self.model._meta.pk.to_python(pk)
+        except (TypeError, ValueError, OverflowError, ValidationError):
+            return None
 
     MAX_ROW_ID = 2 ** 63 - 1
     REFRESH_BATCH_SIZE = 500

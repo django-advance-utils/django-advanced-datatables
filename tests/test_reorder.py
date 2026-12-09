@@ -378,3 +378,22 @@ def test_a_drag_on_rows_a_view_hands_over_as_a_list_sends_only_the_posted_keys()
 
     assert dict(Stage.objects.filter(name__in=['a', 'b']).values_list('name', 'order')) == {'a': 1, 'b': 0}
     assert max(sizes) < 20
+
+
+def test_a_drag_on_rows_a_view_hands_over_as_a_list_reads_keys_posted_as_text():
+    """A page may post the keys as text (a UUID key always is): they are compared as the key field reads them."""
+    a, b = make('a', 'b')
+
+    built(EveryStageListed).datatable_sort(table_id='everystagelisted', sort=[[1, str(a.pk)], [0, str(b.pk)]])
+
+    assert dict(Stage.objects.values_list('name', 'order')) == {'a': 1, 'b': 0}
+
+
+@pytest.mark.parametrize('view_class', [StageOrder, EveryStageListed])
+@pytest.mark.parametrize('pair', [[0], 5, None, {}, 'x'])
+def test_a_drag_with_a_pair_that_is_not_one_writes_nothing(view_class, pair):
+    a, b = make('a', 'b')
+
+    built(view_class).datatable_sort(table_id=view_class.__name__.lower(), sort=[[1, a.pk], [0, b.pk], pair])
+
+    assert dict(Stage.objects.values_list('name', 'order')) == {'a': 0, 'b': 0}
