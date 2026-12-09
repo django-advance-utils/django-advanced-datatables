@@ -390,7 +390,7 @@ def test_a_drag_on_rows_a_view_hands_over_as_a_list_reads_keys_posted_as_text():
 
 
 @pytest.mark.parametrize('view_class', [StageOrder, EveryStageListed])
-@pytest.mark.parametrize('pair', [[0], 5, None, {}, 'x'])
+@pytest.mark.parametrize('pair', [[0], 5, None, {}, 'x', [2, 'x'], [2, float('inf')]])
 def test_a_drag_with_a_pair_that_is_not_one_writes_nothing(view_class, pair):
     a, b = make('a', 'b')
 
