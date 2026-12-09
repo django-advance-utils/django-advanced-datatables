@@ -349,3 +349,32 @@ def test_a_drag_of_the_rows_the_table_shows_is_saved():
     built(FirstTwoStages).datatable_sort(table_id='firsttwostages', sort=sort_data(b, a))
 
     assert dict(Stage.objects.values_list('name', 'order')) == {'a': 1, 'b': 0, 'c': 0}
+
+
+class EveryStageListed(StageOrder):
+    """Hands the page every row, as a list."""
+
+    def get_table_query(self, table, **kwargs):
+        return list(table.get_query(**kwargs))
+
+
+def test_a_drag_on_rows_a_view_hands_over_as_a_list_sends_only_the_posted_keys():
+    """The posted ids are searched in the list here, so the list's other rows' keys never go to the database: a long
+    list ran past the database's limit on parameters (SQLite's is 32,766)."""
+    a, b = make('a', 'b')
+    Stage.objects.bulk_create(Stage(name=f'more-{n}') for n in range(300))
+    sizes = [0]
+
+    def record(execute, sql, params, many, context):
+        sizes.append(len(params or ()))
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(record):
+        built(EveryStageListed).datatable_sort(table_id='everystagelisted', sort=[[1, a.pk], [0, b.pk], [2, 'x']])
+
+    assert dict(Stage.objects.filter(name__in=['a', 'b']).values_list('name', 'order')) == {'a': 0, 'b': 0}
+    with connection.execute_wrapper(record):
+        built(EveryStageListed).datatable_sort(table_id='everystagelisted', sort=[[1, a.pk], [0, b.pk]])
+
+    assert dict(Stage.objects.filter(name__in=['a', 'b']).values_list('name', 'order')) == {'a': 1, 'b': 0}
+    assert max(sizes) < 20

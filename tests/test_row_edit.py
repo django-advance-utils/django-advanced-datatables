@@ -23,6 +23,7 @@ from ajax_helpers.mixins import AjaxHelpers  # noqa: E402
 from django.contrib.auth.models import AnonymousUser, User  # noqa: E402
 from django.core.exceptions import PermissionDenied  # noqa: E402
 from django.core.management import call_command  # noqa: E402
+from django.db import connection  # noqa: E402
 from django.db.models import Count, Q  # noqa: E402
 from django.http import Http404  # noqa: E402
 from django.test import RequestFactory  # noqa: E402
@@ -350,3 +351,28 @@ def test_the_only_row_commands_are_the_row_handlers():
     """AjaxHelpers answers ``{row: '<name>'}`` with the view's ``row_<name>``, so no helper takes the prefix."""
     assert {name for name in dir(DatatableView) if name.startswith('row_')} == {
         'row_edit', 'row_refresh', 'row_refresh_many', 'row_column'}
+
+
+def most_parameters(call):
+    """What ``call`` returns, and the most parameters any one statement it made sent to the database."""
+    sizes = [0]
+
+    def record(execute, sql, params, many, context):
+        sizes.append(len(params or ()))
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(record):
+        result = call()
+    return result, max(sizes)
+
+
+def test_a_refresh_of_rows_a_view_hands_over_as_a_list_sends_only_the_posted_keys(people):
+    """The posted ids are searched in the list here, so the list's other rows' keys never go to the database: a long
+    list ran past the database's limit on parameters (SQLite's is 32,766)."""
+    User.objects.bulk_create(User(username=f'many-{n}', is_staff=True) for n in range(300))
+    row_nos = [f'i{people["shown"].pk}', f'i{people["filtered"].pk}']
+
+    response, most = most_parameters(lambda: page(ListedPeople).row_refresh_many(row_nos=row_nos))
+
+    assert list(reply(response)['rows']) == [f'i{people["shown"].pk}']
+    assert most < 20
