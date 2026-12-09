@@ -271,3 +271,129 @@ def test_the_view_reads_a_drag_in_its_row_order():
 
     v.datatable_sort(table_id='stageorderbyname', sort=sort_data(b, a))
     assert shown(('order', 'name')) == ['b', 'a']
+
+
+def test_a_drag_writes_only_the_rows_it_is_given():
+    a, b, c = make('a', 'b', 'c')
+
+    reorder(Stage, 'order', [[2, a.pk], [1, b.pk], [0, c.pk]], queryset=Stage.objects.exclude(name='c'))
+
+    assert dict(Stage.objects.values_list('name', 'order')) == {'a': 2, 'b': 1, 'c': 0}
+    Stage.objects.filter(name='c').update(order=5)
+    reorder(Stage, 'order', [[0, c.pk]], queryset=Stage.objects.exclude(name='c'))
+    assert Stage.objects.get(name='c').order == 5
+
+
+class FirstTwoStages(StageOrder):
+    """A table showing only some of the model's rows."""
+
+    @staticmethod
+    def setup_table(table):
+        table.filter = {'name__in': ['a', 'b']}
+
+
+class StagesBarOne(StageOrder):
+    def view_filter(self, query, table):
+        return query.exclude(name='c')
+
+
+class NarrowedStages(StageOrder):
+    def get_table_query(self, table, **kwargs):
+        return table.get_query(**kwargs).exclude(name='c')
+
+
+class ListedStages(FirstTwoStages):
+    def get_table_query(self, table, **kwargs):
+        return list(table.get_query(**kwargs))
+
+
+class SlicedStages(StageOrder):
+    def get_table_query(self, table, **kwargs):
+        return table.get_query(**kwargs)[:2]
+
+
+class CombinedStages(StageOrder):
+    """A second column, so the union's sub-select is wider than the one column a pk__in may take."""
+
+    @staticmethod
+    def setup_table(table):
+        table.add_columns('name')
+
+    def get_table_query(self, table, **kwargs):
+        query = table.get_query(**kwargs).order_by()
+        return query.filter(name='a').union(query.filter(name='b'))
+
+
+def built(view_class):
+    v = view_class()
+    v.request = SimpleNamespace(user=None)
+    v.tables = {}
+    v.add_tables()
+    return v
+
+
+@pytest.mark.parametrize('view_class', [FirstTwoStages, StagesBarOne, NarrowedStages, ListedStages,
+                                        SlicedStages, CombinedStages])
+def test_a_drag_naming_a_row_the_table_does_not_show_leaves_it_as_it_is(view_class):
+    a, b, c = make('a', 'b', 'c')
+    Stage.objects.filter(pk=c.pk).update(order=7)
+
+    built(view_class).datatable_sort(table_id=view_class.__name__.lower(), sort=[[0, c.pk], [1, b.pk], [2, a.pk]])
+
+    assert dict(Stage.objects.values_list('name', 'order')) == {'a': 2, 'b': 1, 'c': 7}
+
+
+def test_a_drag_of_the_rows_the_table_shows_is_saved():
+    a, b, c = make('a', 'b', 'c')
+
+    built(FirstTwoStages).datatable_sort(table_id='firsttwostages', sort=sort_data(b, a))
+
+    assert dict(Stage.objects.values_list('name', 'order')) == {'a': 1, 'b': 0, 'c': 0}
+
+
+class EveryStageListed(StageOrder):
+    """Hands the page every row, as a list."""
+
+    def get_table_query(self, table, **kwargs):
+        return list(table.get_query(**kwargs))
+
+
+def test_a_drag_on_rows_a_view_hands_over_as_a_list_sends_only_the_posted_keys():
+    """The posted ids are searched in the list here, so the list's other rows' keys never go to the database: a long
+    list ran past the database's limit on parameters (SQLite's is 32,766)."""
+    a, b = make('a', 'b')
+    Stage.objects.bulk_create(Stage(name=f'more-{n}') for n in range(300))
+    sizes = [0]
+
+    def record(execute, sql, params, many, context):
+        sizes.append(len(params or ()))
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(record):
+        built(EveryStageListed).datatable_sort(table_id='everystagelisted', sort=[[1, a.pk], [0, b.pk], [2, 'x']])
+
+    assert dict(Stage.objects.filter(name__in=['a', 'b']).values_list('name', 'order')) == {'a': 0, 'b': 0}
+    with connection.execute_wrapper(record):
+        built(EveryStageListed).datatable_sort(table_id='everystagelisted', sort=[[1, a.pk], [0, b.pk]])
+
+    assert dict(Stage.objects.filter(name__in=['a', 'b']).values_list('name', 'order')) == {'a': 1, 'b': 0}
+    assert max(sizes) < 20
+
+
+def test_a_drag_on_rows_a_view_hands_over_as_a_list_reads_keys_posted_as_text():
+    """A page may post the keys as text (a UUID key always is): they are compared as the key field reads them."""
+    a, b = make('a', 'b')
+
+    built(EveryStageListed).datatable_sort(table_id='everystagelisted', sort=[[1, str(a.pk)], [0, str(b.pk)]])
+
+    assert dict(Stage.objects.values_list('name', 'order')) == {'a': 1, 'b': 0}
+
+
+@pytest.mark.parametrize('view_class', [StageOrder, EveryStageListed])
+@pytest.mark.parametrize('pair', [[0], 5, None, {}, 'x', [2, 'x'], [2, float('inf')]])
+def test_a_drag_with_a_pair_that_is_not_one_writes_nothing(view_class, pair):
+    a, b = make('a', 'b')
+
+    built(view_class).datatable_sort(table_id=view_class.__name__.lower(), sort=[[1, a.pk], [0, b.pk], pair])
+
+    assert dict(Stage.objects.values_list('name', 'order')) == {'a': 0, 'b': 0}

@@ -5,6 +5,7 @@ from inspect import isclass
 from typing import TypeVar, Dict
 
 from ajax_helpers.utils import random_string
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.http import HttpResponse, JsonResponse
 from django.template.loader import render_to_string
@@ -495,14 +496,91 @@ class DatatableTable:
         return json.dumps(return_data, separators=(',', ':'), default=str)
 
     def refresh_row_command(self, request, row_id):
+        """The ``refresh_row`` command for one row, read as the page reads the table's rows.
+
+        The table's ``filter`` is narrowed to the row on a copy and put back afterwards, as ``refresh_rows_command``
+        does, so a ``Q`` filter works and a filter dict a view shares between tables keeps no row id. A row id that is
+        not one, or a row the table no longer gives (an edit can take it out), answers ``null``. A table with no id
+        column answers None, as before.
+        """
         id_column = self.setup_column_id()
-        if id_column:
-            self.filter[id_column.field] = int(row_id[1:])
-            results = self.get_page_array(request, self.get_query())[0]
-            return {'function': 'refresh_row', 'row_no': row_id, 'data': results, 'table_id': self.table_id}
+        if id_column is None:
+            return None
+        pk = self.parse_row_id(row_id)
+        if pk is None:
+            return {'function': 'null'}
+        table_filter, max_records = self.filter, self.max_records
+        self.max_records = None
+        try:
+            self.filter = convert_to_q(table_filter) & models.Q(**{id_column.field: pk})
+            rows = self.get_page_array(request, self.get_query())
+        finally:
+            self.filter, self.max_records = table_filter, max_records
+        if not rows:
+            return {'function': 'null'}
+        return {'function': 'refresh_row', 'row_no': row_id, 'data': rows[0], 'table_id': self.table_id}
 
     def refresh_row(self, request, row_id):
         return JsonResponse([self.refresh_row_command(request, row_id)], safe=False)
+
+    def editable_column(self, index):
+        """The column at this index when the table made it editable in place (``edit_fields``), else None.
+
+        Every column has ``alter_object``, so a row edit must ask first: only the columns in ``edit_fields`` are drawn
+        with an input, and the index arrives from the page."""
+        try:
+            index = int(index)
+        except (TypeError, ValueError):
+            return None
+        if not 0 <= index < len(self.columns):
+            return None
+        column = self.columns[index]
+        return column if column.column_name in self.edit_fields else None
+
+    def shows_row(self, pk):
+        """Whether the table's own query - its filters, exclude, ``extra_filters`` and ``view_filter`` - gives the row
+        with this primary key, so that a row edit acts only on a row the table could have drawn. A view that narrows
+        the rows further in ``get_table_query`` asks ``DatatableView.table_shows_row`` instead."""
+        max_records, self.max_records = self.max_records, None
+        try:
+            return self.query_has_row(self.get_query(), pk)
+        finally:
+            self.max_records = max_records
+
+    def query_pks(self, query):
+        """The primary keys of the rows ``query`` - the table's rows as its query or a view's ``get_table_query``
+        gives them - holds: a subquery for an unsliced queryset, otherwise a list read from its rows by the id column
+        (or their ``pk``, for a table with none), so rows collapsed into aggregates give none."""
+        if isinstance(query, models.QuerySet) and not query.query.is_sliced and not query.query.combinator:
+            return query.values('pk')
+        id_column = self.setup_column_id()
+        key = id_column.field if id_column is not None else 'pk'
+        return [row[key] for row in query if isinstance(row, dict) and row.get(key) is not None]
+
+    def query_has_row(self, query, pk):
+        """Whether ``query`` - the table's rows as its query or a view's ``get_table_query`` gives them - holds the
+        row with this primary key.
+
+        An unsliced queryset is narrowed to the row. Anything else - a list a view made of the rows, a sliced or
+        combined queryset - is searched by the table's id column, so rows collapsed into aggregates, which have no
+        id, hold no row, and neither does a table with no id column."""
+        if isinstance(query, models.QuerySet) and not query.query.is_sliced and not query.query.combinator:
+            return query.filter(pk=pk).exists()
+        id_column = self.setup_column_id()
+        pk = self.pk_value(pk)
+        if id_column is None or pk is None:
+            return False
+        return any(isinstance(row, dict) and self.pk_value(row.get(id_column.field)) == pk for row in query)
+
+    def pk_value(self, pk):
+        """``pk`` as the model's primary key field reads it, or None where it cannot be read. A row id from the page
+        is read as a number, and the database hands back a ``CharField`` key as text, so keys are compared this way."""
+        if self.model is None:
+            return pk
+        try:
+            return self.model._meta.pk.to_python(pk)
+        except (TypeError, ValueError, OverflowError, ValidationError):
+            return None
 
     MAX_ROW_ID = 2 ** 63 - 1
     REFRESH_BATCH_SIZE = 500

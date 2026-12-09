@@ -261,6 +261,8 @@ def setup_table(table):
     table.edit_options = {'company__name': {'select2': True}}
 ```
 
+The view's `row_edit` saves an edited cell only in a column listed in `edit_fields`, and only on a row the page's table is drawn from -- the view's `get_table_query`, with the table's filters, exclude and `view_filter` -- since the column and the row both arrive from the page. Any other column is refused (403), and any other row is not found (404). `row_refresh` answers `null` for a row outside them.
+
 ### Row Actions (AJAX Commands)
 
 Handle row-level actions from buttons:
@@ -465,11 +467,13 @@ example `('order', 'name', 'pk')`) to break ties another way.
 A drag saves each row whose position changed with `save()`, in one transaction, so `auto_now` fields and
 signals see it. A handle let go where it was saves nothing. Positions are whole numbers from 0, saved as sent; a
 payload that is not a list of `[position, pk]` pairs, or has a negative position, is ignored. A sort for a table
-the view does not have raises `BadRequest`.
+the view does not have raises `BadRequest`. The pks come from the page, so a drag writes only the rows the table
+is drawn from -- the view's `get_table_query`, with the table's filters and `view_filter` -- and skips any other.
 
-`reorder(model, order_field, sort_data, order_by=None)` saves a drag outside the view. Pass `order_by` as the
-order the rows were shown in, and a drag that leaves them in that order writes nothing. Without it the shown
-order is not known, so the positions sent are always saved.
+`reorder(model, order_field, sort_data, order_by=None, queryset=None)` saves a drag outside the view. Pass
+`order_by` as the order the rows were shown in, and a drag that leaves them in that order writes nothing. Without
+it the shown order is not known, so the positions sent are always saved. Pass `queryset` as the rows the drag may
+write; without it, any row of the model the payload names is.
 
 Override `can_reorder()` to decide who may drag. When it returns `False` the rows are shown in order with no
 handle column and no dragging, and a sort sent anyway raises `PermissionDenied`. The table is built with the

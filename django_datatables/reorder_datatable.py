@@ -8,7 +8,7 @@ from django_datatables.datatables import DatatableView, DatatableTable
 REORDER_HANDLE = mark_safe('<i class="btn btn-sm btn-outline-secondary fas fa-arrows-alt-v"></i>')
 
 
-def reorder(model, order_field, sort_data, order_by=None):
+def reorder(model, order_field, sort_data, order_by=None, queryset=None):
     """Save the order a drag left the rows in, and return how many rows were written.
 
     ``sort_data`` is what the table sends after a drag: ``[position, pk]`` for each of its rows, the position
@@ -19,6 +19,10 @@ def reorder(model, order_field, sort_data, order_by=None):
     rows in that same order, nothing moved and nothing is written: rows sharing a value are not renumbered by a
     handle let go where it was. Without it the order the rows were shown in is not known, so the positions are
     always saved.
+
+    ``queryset`` is the rows a drag may write, when that is not every row of the model: the rows the table shows.
+    A pk the payload names outside it is skipped, as a row that no longer exists is, since the payload comes from
+    the page. ``ReorderDatatableView`` passes the rows its table is drawn from.
 
     A payload that is not a list of ``[position, pk]`` pairs, each position a whole number of 0 or more, writes
     nothing and returns 0. Positions are saved as sent, gaps and all.
@@ -31,7 +35,8 @@ def reorder(model, order_field, sort_data, order_by=None):
     if any(position < 0 for position in positions.values()):
         return 0
 
-    rows = list(model.objects.filter(pk__in=positions).order_by(*(order_by or (order_field, 'pk'))))
+    rows = list((model.objects if queryset is None else queryset).filter(pk__in=positions)
+                .order_by(*(order_by or (order_field, 'pk'))))
     if order_by:
         shown = [row.pk for row in rows]
         if sorted(shown, key=lambda pk: positions[pk]) == shown:
@@ -125,9 +130,29 @@ class ReorderDatatableView(DatatableView):
         table = self.tables.get(table_id) if isinstance(table_id, str) else None
         if table is None:
             raise BadRequest('Unknown table')
-        reorder(table.model, table.order_field, kwargs.get('sort'), order_by=table.row_order)
+        # Set up as it is drawn, so a drag writes only the rows the table shows: the pks come from the page.
+        self.setup_tables(table_id=table.table_id)
+        sort = kwargs.get('sort')
+        shown = self.shown_pks(table, self.sort_pks(table, sort))
+        reorder(table.model, table.order_field, sort, order_by=table.row_order,
+                queryset=table.model.objects.filter(pk__in=shown))
         # noinspection PyUnresolvedReferences
         return self.command_response('reload_table', table_id=kwargs['table_id'])
+
+    @staticmethod
+    def sort_pks(table, sort_data):
+        """The primary keys a drag's ``[position, pk]`` pairs name, read by the table's ``pk_value``, as far as they
+        can be read: a pair that is not one, or names a key that is not one, is skipped. ``reorder`` checks the
+        payload itself, and writes nothing for one it cannot read."""
+        pks = set()
+        for pair in sort_data if isinstance(sort_data, (list, tuple)) else ():
+            try:
+                pk = table.pk_value(pair[1])
+                if pk is not None:
+                    pks.add(pk)
+            except (TypeError, LookupError):
+                continue
+        return pks
 
     def add_tables(self):
         self.add_sortable_table(type(self).__name__.lower(), model=self.model, order_field=self.order_field)

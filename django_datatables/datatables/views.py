@@ -1,7 +1,8 @@
 import json
 
 from ajax_helpers.utils import is_ajax, ajax_command
-from django.http import HttpResponse
+from django.core.exceptions import PermissionDenied
+from django.http import Http404, HttpResponse
 from django.http.response import HttpResponseBase
 from django.views.generic import TemplateView
 
@@ -29,25 +30,92 @@ class DatatableView(TemplateView):
         self.dispatch_context = None
 
     def row_edit(self, **kwargs):
-        row_data = json.loads(kwargs.pop('row_data'))
-        table = self.tables[kwargs['table_id']]
-        row_object = table.model.objects.get(pk=kwargs['row_no'][1:])
-        self.setup_table(table)
-        table.columns[kwargs['changed'][0]].alter_object(row_object, row_data[kwargs['changed'][0]])
+        """Save a cell edited in place: a column the table made editable (``edit_fields``), on a row the table shows.
+
+        The table, the column's index and the row's id all come from the page, so each is checked against the table,
+        set up as it is drawn, before a row is read. A column the table did not make editable is refused (403), and a
+        row outside the rows the page's table is drawn from - the view's ``get_table_query``, with the table's filters,
+        exclude and ``view_filter`` - is not found (404), as an unknown table is not. The row comes back as
+        ``refresh_row`` reads it, or as ``null`` when the edit took it out of the table.
+        """
+        table = self.table_named(kwargs.get('table_id'))
+        if table is None:
+            raise Http404('No such table')
+        self.setup_tables(table_id=table.table_id)
+        changed = (kwargs.get('changed') or [None])[0]
+        column = table.editable_column(changed)
+        if column is None:
+            raise PermissionDenied('The column is not editable')
+        row_id = table.parse_row_id(kwargs.get('row_no'))
+        if row_id is None or not self.table_shows_row(table, row_id):
+            raise Http404('No such row in the table')
+        row_object = table.model.objects.get(pk=row_id)
+        row_data = json.loads(kwargs['row_data'])
+        column.alter_object(row_object, row_data[int(changed)])
         return table.refresh_row(self.request, kwargs['row_no'])
 
     def row_refresh(self, **kwargs):
-        table_id = kwargs.get('table_id', list(self.tables.keys())[0])
-        self.setup_table(self.tables[table_id])
-        return self.tables[table_id].refresh_row(self.request, kwargs['row_no'])
-
-    def row_refresh_many(self, **kwargs):
-        table_id = kwargs.get('table_id') or next(iter(self.tables), None)
-        table = self.tables.get(table_id)
+        """Re-render one row: the ``{row: 'refresh'}`` command. The table is set up as it is drawn
+        (``setup_tables``, so ``setup_<table_id>`` and ``view_filter`` apply), and a row outside the rows the page's
+        table is drawn from, a row id that is not one, or a table this view does not have answers ``null``."""
+        table = self.table_named(kwargs.get('table_id') or next(iter(self.tables), None))
         if table is None:
             return self.command_response('null')
-        self.setup_tables(table_id)
-        return table.refresh_rows(self.request, kwargs.get('row_nos'))
+        self.setup_tables(table_id=table.table_id)
+        row_id = table.parse_row_id(kwargs.get('row_no'))
+        if row_id is None or not self.table_shows_row(table, row_id):
+            return self.command_response('null')
+        return table.refresh_row(self.request, kwargs['row_no'])
+
+    def row_refresh_many(self, **kwargs):
+        """Re-render many rows: the ``{row: 'refresh_many'}`` command. As ``row_refresh``, only rows the page's table
+        is drawn from (``shown_pks``) are sent; the others, and ids that are not one, are left out."""
+        table = self.table_named(kwargs.get('table_id') or next(iter(self.tables), None))
+        if table is None:
+            return self.command_response('null')
+        self.setup_tables(table.table_id)
+        row_nos = kwargs.get('row_nos')
+        if not isinstance(row_nos, (list, tuple)):
+            row_nos = ()
+        row_nos = [row_no for row_no in row_nos if isinstance(row_no, str)]
+        shown = self.shown_pks(table, (pk for pk in map(table.parse_row_id, row_nos) if pk is not None))
+        return table.refresh_rows(self.request, [row_no for row_no in row_nos if table.parse_row_id(row_no) in shown])
+
+    def table_named(self, table_id):
+        """The view's table with this id, or None: an id from the page may be anything, a list included."""
+        return self.tables.get(table_id) if isinstance(table_id, str) else None
+
+    def table_query(self, table):
+        """The rows the page's table is drawn from: the view's ``get_table_query``, as a ``datatable_data`` load reads
+        it, with ``max_records`` off. Call it once the table is set up (``setup_tables``)."""
+        max_records, table.max_records = table.max_records, None
+        try:
+            return self.get_table_query(table, **(getattr(self, 'kwargs', None) or {}))
+        finally:
+            table.max_records = max_records
+
+    def shown_pks(self, table, pks):
+        """Which of these primary keys the rows the page's table is drawn from (``table_query``) hold. Call it once the
+        table is set up (``setup_tables``).
+
+        Only these keys go to the database. Rows a view hands over as a list are searched here, rather than sending
+        every row's key back in one statement, which for a long list runs past the database's limit on parameters.
+        Keys are compared as the primary key field reads them (the table's ``pk_value``), so a ``CharField`` key
+        holding digits matches the number a row id is read as, and are handed back as the caller gave them."""
+        pks = set(pks)
+        if not pks:
+            return set()
+        held = table.query_pks(self.table_query(table))
+        if not isinstance(held, list):
+            held = table.model.objects.filter(pk__in=pks).filter(pk__in=held).values_list('pk', flat=True)
+        found = {table.pk_value(pk) for pk in held} - {None}
+        return {pk for pk in pks if table.pk_value(pk) in found}
+
+    def table_shows_row(self, table, pk):
+        """Whether the rows the page's table is drawn from - the view's ``get_table_query``, as a ``datatable_data``
+        load reads it, with ``max_records`` off - include the row with this primary key. Call it once the table is set
+        up (``setup_tables``)."""
+        return table.query_has_row(self.table_query(table), pk)
 
     def view_filter(self, query, table):
         if hasattr(table.model, 'query_filter'):
