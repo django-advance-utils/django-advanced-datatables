@@ -86,8 +86,11 @@ class DatatableView(TemplateView):
         return self.tables.get(table_id) if isinstance(table_id, str) else None
 
     def table_query(self, table):
-        """The rows the page's table is drawn from: the view's ``get_table_query``, as a ``datatable_data`` load reads
-        it, with ``max_records`` off. Call it once the table is set up (``setup_tables``)."""
+        """The rows the page's table is drawn from: its ``table_data`` when it has some, as the page is then drawn
+        from them, else the view's ``get_table_query``, as a ``datatable_data`` load reads it, with ``max_records`` off.
+        Call it once the table is set up (``setup_tables``)."""
+        if table.table_data is not None:
+            return table.table_data
         max_records, table.max_records = table.max_records, None
         try:
             return self.get_table_query(table, **(getattr(self, 'kwargs', None) or {}))
@@ -223,11 +226,42 @@ class DatatableView(TemplateView):
         return self.command_response('reload')
 
     def row_column(self, **kwargs):
-        self.setup_tables(kwargs['table_id'])
-        column = self.tables[kwargs['table_id']].columns[kwargs['column']]
-        if hasattr(column, 'row_column'):
-            response = getattr(column, 'row_column')(**kwargs)
-            if hasattr(response, '__class__') and issubclass(response.__class__, HttpResponseBase):
-                return response
-            else:
-                return self.command_response(response)
+        """Hand a post from an input in a row's cell (``django_datatables.b_r``) to its column's own ``row_column``.
+
+        The table, the column's index and the row all come from the page, so the table is set up as it is drawn and
+        each is checked before the column is called. Not found (404): an unknown table, a column the table does not
+        have or one with no ``row_column`` of its own, and a row outside the rows the page's table is drawn from (its
+        ``table_data``, or the view's ``get_table_query`` with the table's filters, exclude and ``view_filter``:
+        ``table_shows_row``). The row is named by ``row_no``, read by its key (``row_key``), so a table with no id
+        column, whose rows have no id, has none to post. When ``row_data`` is posted, its id cell must name the same
+        row. Its other cells come from the page as they are, so a column reads anything else it acts on from the row.
+        """
+        table = self.table_named(kwargs.get('table_id'))
+        if table is None:
+            raise Http404('No such table')
+        self.setup_tables(table_id=table.table_id)
+        column = table.column_at(kwargs.get('column'))
+        if column is None or not hasattr(column, 'row_column'):
+            raise Http404('No such column')
+        row_id = table.row_key(kwargs.get('row_no'))
+        if (row_id is None or table.setup_column_id() is None or not self.posted_row_is(table, row_id, kwargs)
+                or not self.table_shows_row(table, row_id)):
+            raise Http404('No such row in the table')
+        response = column.row_column(**kwargs)
+        if isinstance(response, HttpResponseBase):
+            return response
+        return self.command_response(response)
+
+    @staticmethod
+    def posted_row_is(table, row_id, kwargs):
+        """Whether the row a post sends (``row_data``, its cells as a json list) has ``row_id`` in its id cell, or no
+        row was sent. Call it once the table's id column is found (``setup_column_id``)."""
+        if 'row_data' not in kwargs:
+            return True
+        try:
+            row = json.loads(kwargs['row_data'])
+        except (TypeError, ValueError):
+            return False
+        column_id = table.table_options['column_id']
+        return (isinstance(row, list) and column_id < len(row)
+                and table.pk_value(table.page_key(row[column_id])) == row_id)

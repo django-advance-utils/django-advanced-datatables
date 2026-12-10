@@ -170,7 +170,8 @@ class ChoiceColumn(ColumnBase):
         return [data[self.field], self.choices.get(data[self.field], '')]
 
     def alter_object(self, row_object, value):
-        setattr(row_object, self.field, value[0])
+        # Only one of the choices: the page posts the value.
+        setattr(row_object, self.field, self.offered_choice(value))
         row_object.save()
 
 

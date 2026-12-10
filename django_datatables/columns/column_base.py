@@ -4,8 +4,10 @@ import re
 from types import MethodType
 from typing import Dict, Any
 
+from django.core.exceptions import BadRequest
 from django.db.models import Q
 from django.db.models.expressions import Case, F, Subquery, When
+from django.forms.models import ModelChoiceIteratorValue
 from django.forms.widgets import Select
 
 from django_datatables.escaping import page_cell
@@ -40,6 +42,9 @@ class ColumnBase:
     _search_field = None
     search = None
     edit_type = None
+    # The (value, text) choices an edit's select offers (dropdown_edit), groups included, or None for a column that
+    # drew no select with dropdown_edit: an edit to such a column saves nothing (offered_choice).
+    edit_choices = None
 
     # Which element of a field_array row_result the Excel / clipboard export should use.
     # None exports the value as-is; link-style columns whose row_result is [ref, text] set
@@ -124,12 +129,49 @@ class ColumnBase:
             self.row_result = MethodType(self.__row_result, self)
 
     def dropdown_edit(self, choices):
+        # Read as the select reads them - a mapping, a Choices class or a callable included - and kept, so that an
+        # edit saves only one of them (offered_choice).
+        self.edit_choices = list(Select(choices=choices).choices)
         options = self.table.edit_options.get(self.column_name, {})
         attrs = {} if options.get('select2') else {'onchange': '$(this).blur()', 'onfocusout': f'{EDIT_SEND}'}
         return {'render': [render_replace(column=self.column_name + ':1', html=EDIT_CELL_HTML)],
                 'field_array': True,
-                'input_html': Select(choices=choices).render('', '', attrs=attrs),
+                'input_html': Select(choices=self.edit_choices).render('', '', attrs=attrs),
                 'edit_options': options}
+
+    @staticmethod
+    def option_value(value):
+        """A choice's value as its option in the edit's select carries it, and the page posts it back: as text, and
+        ``''`` for ``None``, as Django's ``Select`` writes it."""
+        return '' if value is None else str(value)
+
+    def offered_options(self):
+        """The ``(value, text)`` options the edit's select offers, those inside a group included. As ``Select`` reads
+        its choices, a choice whose text is a list or tuple is a group, and its label is not an option."""
+        for value, text in self.edit_choices or ():
+            if isinstance(text, (list, tuple)):
+                yield from text
+            else:
+                yield value, text
+
+    def offered_choice(self, cell):
+        """The choice an edit's select offers that the page posted, as the column has it.
+
+        The page sends a select's cell back as ``[value, text]``, the value as its option carries it
+        (``option_value``). That value is matched to the options the select was drawn with (``dropdown_edit``,
+        ``offered_options``) and the option's own value is returned, so what is saved is one of them rather than the
+        text posted. A value no option has, a cell that is not a ``[value, text]`` pair, or a column that drew no
+        select with ``dropdown_edit`` is refused (``BadRequest``): the edit saves nothing. So a column that draws its
+        own select must draw it with ``dropdown_edit``, or set ``edit_choices`` to the choices it offers."""
+        if self.edit_choices is not None and isinstance(cell, (list, tuple)) and cell:
+            posted = cell[0]
+            if posted is None or isinstance(posted, (str, int)):
+                posted = self.option_value(posted)
+                for value, _text in self.offered_options():
+                    if self.option_value(value) == posted:
+                        # A form field's choices wrap each row's key with the row; the key is what is saved.
+                        return value.value if isinstance(value, ModelChoiceIteratorValue) else value
+        raise BadRequest('The value is not one the column offers')
 
     def setup_edit(self):
         if '__' in self.field:
@@ -148,7 +190,8 @@ class ColumnBase:
 
     def alter_object(self, row_object, value):
         if self.edit_type == 'FK':
-            setattr(row_object, self.field[0][:self.field[0].find('__')] + '_id', value[0])
+            # Only a row the select offers: the page posts the id.
+            setattr(row_object, self.field[0][:self.field[0].find('__')] + '_id', self.offered_choice(value))
         else:
             setattr(row_object, self.field, value)
         row_object.save()

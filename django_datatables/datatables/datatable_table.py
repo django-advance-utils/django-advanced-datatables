@@ -1,3 +1,4 @@
+import html
 import json
 import logging
 from functools import cached_property
@@ -523,19 +524,21 @@ class DatatableTable:
     def refresh_row(self, request, row_id):
         return JsonResponse([self.refresh_row_command(request, row_id)], safe=False)
 
+    def column_at(self, index):
+        """The column at this index, or None: an index from the page may be anything."""
+        try:
+            index = int(index)
+        except (TypeError, ValueError):
+            return None
+        return self.columns[index] if 0 <= index < len(self.columns) else None
+
     def editable_column(self, index):
         """The column at this index when the table made it editable in place (``edit_fields``), else None.
 
         Every column has ``alter_object``, so a row edit must ask first: only the columns in ``edit_fields`` are drawn
         with an input, and the index arrives from the page."""
-        try:
-            index = int(index)
-        except (TypeError, ValueError):
-            return None
-        if not 0 <= index < len(self.columns):
-            return None
-        column = self.columns[index]
-        return column if column.column_name in self.edit_fields else None
+        column = self.column_at(index)
+        return column if column is not None and column.column_name in self.edit_fields else None
 
     def shows_row(self, pk):
         """Whether the table's own query - its filters, exclude, ``extra_filters`` and ``view_filter`` - gives the row
@@ -574,9 +577,10 @@ class DatatableTable:
 
     def pk_value(self, pk):
         """``pk`` as the model's primary key field reads it, or None where it cannot be read. A row id from the page
-        is read as a number, and the database hands back a ``CharField`` key as text, so keys are compared this way."""
+        is read as a number, and the database hands back a ``CharField`` key as text, so keys are compared this way.
+        A table with no model compares its keys as text, the way a row id carries them."""
         if self.model is None:
-            return pk
+            return None if pk is None else str(pk)
         try:
             return self.model._meta.pk.to_python(pk)
         except (TypeError, ValueError, OverflowError, ValidationError):
@@ -594,6 +598,27 @@ class DatatableTable:
             return None
         value = int(digits)
         return value if value <= cls.MAX_ROW_ID else None
+
+    def row_key(self, row_no):
+        """The key a row id from the page names, or None when it names none. A row's id is ``'i'`` and its id
+        column's value; the value is read as the key field reads it (``pk_value``), so a text or UUID key is read as
+        well as a number. A number past what a key can hold names none."""
+        if not isinstance(row_no, str) or len(row_no) < 2 or not row_no.startswith('i'):
+            return None
+        key = self.pk_value(self.page_key(row_no[1:]))
+        if isinstance(key, int) and not -self.MAX_ROW_ID <= key <= self.MAX_ROW_ID:
+            return None
+        return key
+
+    def page_key(self, value):
+        """A key as the page sends it back - after a row id's ``'i'``, or in a row's id cell - as the id column holds
+        it. While the table escapes the id column's cells for the page (``page_rows``), a text key reaches the page
+        escaped and the page builds the row's id from it, so it is unescaped; otherwise it is as it came."""
+        id_column = self.setup_column_id()
+        if (isinstance(value, str) and id_column is not None and id_column.page_escape is not False
+                and self.escapes_cells()):
+            return html.unescape(value)
+        return value
 
     def refresh_rows_command(self, request, row_ids):
         ids = list(dict.fromkeys(i for i in map(self.parse_row_id, row_ids or ()) if i is not None))
