@@ -576,9 +576,10 @@ class DatatableTable:
 
     def pk_value(self, pk):
         """``pk`` as the model's primary key field reads it, or None where it cannot be read. A row id from the page
-        is read as a number, and the database hands back a ``CharField`` key as text, so keys are compared this way."""
+        is read as a number, and the database hands back a ``CharField`` key as text, so keys are compared this way.
+        A table with no model compares its keys as text, the way a row id carries them."""
         if self.model is None:
-            return pk
+            return None if pk is None else str(pk)
         try:
             return self.model._meta.pk.to_python(pk)
         except (TypeError, ValueError, OverflowError, ValidationError):
@@ -596,6 +597,17 @@ class DatatableTable:
             return None
         value = int(digits)
         return value if value <= cls.MAX_ROW_ID else None
+
+    def row_key(self, row_no):
+        """The key a row id from the page names, or None when it names none. A row's id is ``'i'`` and its id
+        column's value; the value is read as the key field reads it (``pk_value``), so a text or UUID key is read as
+        well as a number. A number past what a key can hold names none."""
+        if not isinstance(row_no, str) or len(row_no) < 2 or not row_no.startswith('i'):
+            return None
+        key = self.pk_value(row_no[1:])
+        if isinstance(key, int) and not -self.MAX_ROW_ID <= key <= self.MAX_ROW_ID:
+            return None
+        return key
 
     def refresh_rows_command(self, request, row_ids):
         ids = list(dict.fromkeys(i for i in map(self.parse_row_id, row_ids or ()) if i is not None))

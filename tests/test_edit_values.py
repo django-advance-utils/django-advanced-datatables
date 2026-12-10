@@ -207,3 +207,122 @@ def test_a_team_a_narrowed_select_offers_is_saved(player, teams):
     edit(player, TEAM, [str(teams['Alder'].pk), 'Alder'], view_class=PlayersInSomeTeams)
 
     assert fresh(player) == (1, teams['Alder'].pk)
+
+
+class Position(models.IntegerChoices):
+    GOAL = 0, 'Goal'
+    BACK = 1, 'Back'
+    FORWARD = 2, 'Forward'
+
+
+def players_offering(choices):
+    """A view whose position column draws its select from ``choices``, in whatever form ``Select`` takes them."""
+
+    class OfferingColumn(ChoiceColumn):
+        def setup_edit(self):
+            super().setup_edit()
+            self.options.update(self.dropdown_edit(choices))
+
+    class PlayersOffering(Players):
+        @staticmethod
+        def setup_table(table):
+            table.edit_fields = ['position', 'team__name']
+            table.add_columns('id', OfferingColumn(column_name='position', field='position', table=table,
+                                                   choices=POSITIONS), 'team__name')
+
+    return PlayersOffering
+
+
+@pytest.mark.parametrize('choices', [dict(POSITIONS), Position, lambda: POSITIONS],
+                         ids=['mapping', 'choices class', 'callable'])
+def test_a_select_drawn_from_choices_in_any_form_select_takes_saves_one_of_them(player, choices):
+    view_class = players_offering(choices)
+
+    edit(player, POSITION, ['2', 'Forward'], view_class=view_class)
+    assert fresh(player) == (2, player.team_id)
+
+    with pytest.raises(BadRequest):
+        edit(player, POSITION, ['99', 'Forward'], view_class=view_class)
+    assert fresh(player) == (2, player.team_id)
+
+
+GROUPED_POSITIONS = (('Defence', ((0, 'Goal'), (1, 'Back'))), (2, 'Forward'))
+
+
+class PlayersInGroupedPositions(Players):
+    @staticmethod
+    def setup_table(table):
+        table.edit_fields = ['position', 'team__name']
+        table.add_columns('id', ChoiceColumn(column_name='position', field='position', table=table,
+                                             choices=GROUPED_POSITIONS), 'team__name')
+
+
+@pytest.mark.parametrize('value, saved', [('0', 0), ('2', 2)])
+def test_an_option_of_a_grouped_select_is_saved(player, value, saved):
+    edit(player, POSITION, [value, ''], view_class=PlayersInGroupedPositions)
+
+    assert fresh(player) == (saved, player.team_id)
+
+
+def test_a_groups_label_is_not_an_option(player):
+    with pytest.raises(BadRequest):
+        edit(player, POSITION, ['Defence', ''], view_class=PlayersInGroupedPositions)
+
+    assert fresh(player) == (1, player.team_id)
+
+
+class PlayersByGroupedName(Players):
+    """The name, a text field, edited with a select whose options are grouped."""
+
+    @staticmethod
+    def setup_table(table):
+        table.edit_fields = ['name']
+        table.add_columns('id', ChoiceColumn(
+            column_name='name', field='name', table=table,
+            choices=(('Starters', (('Pat', 'Pat'), ('Sam', 'Sam'))), ('Lee', 'Lee'))))
+
+
+def name_of(player):
+    return Player.objects.values_list('name', flat=True).get(pk=player.pk)
+
+
+def test_a_text_choice_in_a_group_is_saved_and_the_groups_label_is_not(player):
+    edit(player, POSITION, ['Sam', 'Sam'], view_class=PlayersByGroupedName)
+    assert name_of(player) == 'Sam'
+
+    with pytest.raises(BadRequest):
+        edit(player, POSITION, ['Starters', ''], view_class=PlayersByGroupedName)
+    assert name_of(player) == 'Sam'
+
+
+def players_with_own_select(keeps_choices):
+    """A view whose position column draws its select itself rather than through ``dropdown_edit``; one that sets
+    ``edit_choices`` to the choices it draws, or one that does not."""
+
+    class OwnSelectColumn(ChoiceColumn):
+        def dropdown_edit(self, choices):
+            if keeps_choices:
+                self.edit_choices = list(choices)
+            return {'field_array': True, 'input_html': '<select></select>', 'edit_options': {}}
+
+    class PlayersWithOwnSelect(Players):
+        @staticmethod
+        def setup_table(table):
+            table.edit_fields = ['position', 'team__name']
+            table.add_columns('id', OwnSelectColumn(column_name='position', field='position', table=table,
+                                                    choices=POSITIONS), 'team__name')
+
+    return PlayersWithOwnSelect
+
+
+def test_a_column_that_draws_its_own_select_saves_what_it_keeps_in_edit_choices(player):
+    edit(player, POSITION, ['2', 'Forward'], view_class=players_with_own_select(keeps_choices=True))
+
+    assert fresh(player) == (2, player.team_id)
+
+
+def test_a_column_that_draws_its_own_select_and_keeps_no_choices_saves_nothing(player):
+    with pytest.raises(BadRequest):
+        edit(player, POSITION, ['2', 'Forward'], view_class=players_with_own_select(keeps_choices=False))
+
+    assert fresh(player) == (1, player.team_id)

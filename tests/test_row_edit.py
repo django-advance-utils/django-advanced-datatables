@@ -18,6 +18,7 @@ if not settings.configured:
     django.setup()
 
 import json  # noqa: E402
+import uuid  # noqa: E402
 
 from ajax_helpers.mixins import AjaxHelpers  # noqa: E402
 from django.contrib.auth.models import AnonymousUser, User  # noqa: E402
@@ -467,11 +468,15 @@ def answered():
     return Answering.rows
 
 
-def post_column(view_class, person, table_id=None, column=ANSWER, row_no=...):
-    """Post from the input in a row's cell, as ``django_datatables.b_r`` does; by default the person's row."""
-    return page(view_class).row_column(
-        table_id=view_class.__name__.lower() if table_id is None else table_id, column=column,
-        row_no=f'i{person.pk}' if row_no is ... else row_no, row_data='[]', inputs='')
+OMIT = object()
+
+
+def post_column(view_class, person, **posted):
+    """Post from the input in a row's cell, as ``django_datatables.b_r`` does: from the person's row, with the row as
+    the page has it. A keyword replaces what is posted under its name, and ``OMIT`` leaves it out."""
+    sent = {'table_id': view_class.__name__.lower(), 'column': ANSWER, 'row_no': f'i{person.pk}',
+            'row_data': json.dumps([person.pk, person.first_name, person.last_name, '']), 'inputs': '', **posted}
+    return page(view_class).row_column(**{name: value for name, value in sent.items() if value is not OMIT})
 
 
 def test_a_column_is_handed_a_post_from_a_row_the_table_shows(people, answered):
@@ -499,8 +504,9 @@ def test_a_column_is_not_handed_a_post_from_a_row_the_views_table_query_leaves_o
     assert answered == [f'i{other.pk}']
 
 
-@pytest.mark.parametrize('row_no', ['7', 'i', 'i-1', 'ix', 'i99999', None, ['i1']])
+@pytest.mark.parametrize('row_no', ['7', 'i', 'i-1', 'ix', 'i1.5', 'i99999', 'i' + '9' * 30, None, ['i1'], OMIT])
 def test_a_column_is_not_handed_a_post_whose_row_id_is_not_a_row_the_table_shows(people, answered, row_no):
+    """A table with no id column gives its rows no id, so the page posts none (``OMIT``)."""
     with pytest.raises(Http404):
         post_column(AnsweringPeople, people['shown'], row_no=row_no)
 
@@ -521,3 +527,134 @@ def test_a_column_post_to_a_column_the_table_does_not_have_is_not_found(people, 
         post_column(AnsweringPeople, people['shown'], column=column)
 
     assert answered == []
+
+
+def test_a_column_post_to_a_column_with_no_row_column_of_its_own_is_not_found(people, answered):
+    with pytest.raises(Http404):
+        post_column(AnsweringPeople, people['shown'], column=FIRST_NAME)
+
+
+def test_a_column_is_not_handed_a_post_whose_row_names_another_row(people, answered):
+    """The row posted names a row the table leaves out, while ``row_no`` names one it shows."""
+    hidden = people['filtered']
+
+    with pytest.raises(Http404):
+        post_column(AnsweringPeople, people['shown'], row_data=json.dumps([hidden.pk, 'Bob', 'Other', '']))
+
+    assert answered == []
+
+
+@pytest.mark.parametrize('row_data', ['[]', '{}', 'not json', '"1"', '[null]', None, 7])
+def test_a_column_is_not_handed_a_post_whose_row_has_no_id_cell(people, answered, row_data):
+    with pytest.raises(Http404):
+        post_column(AnsweringPeople, people['shown'], row_data=row_data)
+
+    assert answered == []
+
+
+def test_a_column_is_handed_a_post_that_sends_no_row(people, answered):
+    post_column(AnsweringPeople, people['shown'], row_data=OMIT)
+
+    assert answered == [f'i{people["shown"].pk}']
+
+
+class AnsweringCodes(Codes):
+    @staticmethod
+    def setup_table(table):
+        table.add_columns('id', 'name', Answering(column_name='answer', field='id'))
+
+
+def post_code_column(code, row_no=None):
+    return page(AnsweringCodes).row_column(table_id='answeringcodes', column=2, row_no=row_no or f'i{code.pk}',
+                                           row_data=json.dumps([code.pk, code.name, '']), inputs='')
+
+
+def test_a_column_is_handed_a_post_from_a_row_whose_key_is_text(codes, answered):
+    letters = Code.objects.create(id='AB1', name='letters')
+
+    post_code_column(letters)
+    post_code_column(Code.objects.get(pk='5'))
+    with pytest.raises(Http404):
+        post_code_column(letters, row_no='iAB2')
+
+    assert answered == ['iAB1', 'i5']
+
+
+class Ticket(models.Model):
+    """A table whose primary key is a UUID."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4)
+    name = models.CharField(max_length=20)
+
+    class Meta:
+        app_label = 'django_datatables'
+
+
+@pytest.fixture
+def tickets():
+    with connection.schema_editor() as editor:
+        editor.create_model(Ticket)
+    yield [Ticket.objects.create(name='one'), Ticket.objects.create(name='two')]
+    with connection.schema_editor() as editor:
+        editor.delete_model(Ticket)
+
+
+class AnsweringTickets(AjaxHelpers, DatatableView):
+    model = Ticket
+    ajax_commands = ['row']
+
+    @staticmethod
+    def setup_table(table):
+        table.filter = {'name': 'one'}
+        table.add_columns('id', 'name', Answering(column_name='answer', field='id'))
+
+
+@pytest.mark.parametrize('row_no, found', [
+    (lambda shown, hidden: f'i{shown.pk}', True),
+    (lambda shown, hidden: f'i{hidden.pk}', False),
+    (lambda shown, hidden: f'i{uuid.uuid4()}', False),
+    (lambda shown, hidden: 'inot-a-uuid', False),
+], ids=['shown', 'filtered out', 'no such row', 'not a uuid'])
+def test_a_column_is_handed_a_post_from_a_row_whose_key_is_a_uuid_only_when_the_table_shows_it(
+        people, tickets, answered, row_no, found):
+    shown, hidden = tickets
+    posted = row_no(shown, hidden)
+
+    def post():
+        return page(AnsweringTickets).row_column(table_id='answeringtickets', column=2, row_no=posted,
+                                                 row_data=json.dumps([posted[1:], 'one', '']), inputs='')
+
+    if found:
+        post()
+    else:
+        with pytest.raises(Http404):
+            post()
+
+    assert answered == ([posted] if found else [])
+
+
+class AnsweringRows(AjaxHelpers, DatatableView):
+    """A table with no model, drawn from rows it is handed (``table_data``)."""
+
+    ajax_commands = ['row']
+
+    @staticmethod
+    def setup_table(table):
+        table.table_data = [{'id': 1, 'name': 'one'}, {'id': 2, 'name': 'two'}]
+        table.add_columns('id', 'name', Answering(column_name='answer', field='id'))
+
+
+@pytest.mark.parametrize('row, found', [(2, True), (3, False)])
+def test_a_column_of_a_table_drawn_from_rows_it_is_handed_is_handed_a_post_from_one_of_them(
+        people, answered, row, found):
+    def post():
+        return page(AnsweringRows).row_column(table_id='answeringrows', column=2, row_no=f'i{row}',
+                                              row_data=json.dumps([row, 'two', '']), inputs='')
+
+    if found:
+        post()
+    else:
+        with pytest.raises(Http404):
+            post()
+
+    assert answered == ([f'i{row}'] if found else [])
