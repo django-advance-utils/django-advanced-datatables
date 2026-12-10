@@ -261,7 +261,7 @@ def setup_table(table):
     table.edit_options = {'company__name': {'select2': True}}
 ```
 
-The view's `row_edit` saves an edited cell only in a column listed in `edit_fields`, and only on a row the page's table is drawn from -- the view's `get_table_query`, with the table's filters, exclude and `view_filter` -- since the column and the row both arrive from the page. Any other column is refused (403), and any other row is not found (404). `row_refresh` answers `null` for a row outside them.
+The view's `row_edit` saves an edited cell only in a column listed in `edit_fields`, and only on a row the page's table is drawn from -- the view's `get_table_query`, with the table's filters, exclude and `view_filter` -- since the column and the row both arrive from the page. Any other column is refused (403), and any other row is not found (404). `row_refresh` answers `null` for a row outside them. Both still name a row by a numeric id (`'i'` and digits), as before, so on a table keyed by text or a UUID an edit is not found and a refresh answers `null`.
 
 A column edited with a select -- a `ChoiceColumn`, or a foreign key such as `company__name` -- saves only a value its select offers: one of the column's choices, or one of the rows the select lists. The page sends the cell back as `[value, text]`, with the value as its option carries it (text, and `''` for a `None` choice). It is matched to one of the select's options -- an option inside a group included, though not a group's label -- and that option's own value is saved. A value no option has, or a cell that is not such a pair, is refused (400, `BadRequest`) and nothing is saved.
 
@@ -272,7 +272,7 @@ An input a column draws in each row posts to the view's `row_column` (`django_da
 - an unknown table, a column the table does not have, or a column with no `row_column` of its own;
 - a row outside the rows the page's table is drawn from: its `table_data` when it has some, otherwise the view's `get_table_query`, with the table's filters, exclude and `view_filter`.
 
-The row is named by `row_no`: `'i'` and the row's id column value, read as the model's key field reads it, so numeric, text and UUID keys all work. A table with no id column gives its rows no id, so a post from it names no row and is not found. When `row_data` is posted, its id cell must name the same row. Its other cells come from the page as they are, so a column should read anything else it acts on from the row itself.
+The row is named by `row_no`: `'i'` and the row's id column value, read as the model's key field reads it, so numeric, text and UUID keys all work in `row_column`. While the table escapes its cells, the page builds the row's id from the escaped id cell, so a text key is unescaped before it is read. A table with no id column gives its rows no id, so a post from it names no row and is not found. When `row_data` is posted, its id cell must name the same row. Its other cells come from the page as they are, so a column should read anything else it acts on from the row itself.
 
 ### Row Actions (AJAX Commands)
 

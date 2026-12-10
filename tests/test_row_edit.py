@@ -28,6 +28,7 @@ from django.db import connection, models  # noqa: E402
 from django.db.models import Count, Q  # noqa: E402
 from django.http import Http404  # noqa: E402
 from django.test import RequestFactory  # noqa: E402
+from django.utils.html import escape  # noqa: E402
 
 from django_datatables.columns import ColumnBase  # noqa: E402
 from django_datatables.datatables import DatatableView  # noqa: E402
@@ -544,10 +545,13 @@ def test_a_column_is_not_handed_a_post_whose_row_names_another_row(people, answe
     assert answered == []
 
 
-@pytest.mark.parametrize('row_data', ['[]', '{}', 'not json', '"1"', '[null]', None, 7])
+@pytest.mark.parametrize('row_data', [
+    lambda pk: '[]', lambda pk: '{}', lambda pk: json.dumps({'0': pk}), lambda pk: 'not json', lambda pk: '"1"',
+    lambda pk: '[null]', lambda pk: None, lambda pk: 7,
+], ids=['empty list', 'empty object', 'object keyed by the cell', 'not json', 'text', 'null cell', 'none', 'number'])
 def test_a_column_is_not_handed_a_post_whose_row_has_no_id_cell(people, answered, row_data):
     with pytest.raises(Http404):
-        post_column(AnsweringPeople, people['shown'], row_data=row_data)
+        post_column(AnsweringPeople, people['shown'], row_data=row_data(people['shown'].pk))
 
     assert answered == []
 
@@ -564,9 +568,11 @@ class AnsweringCodes(Codes):
         table.add_columns('id', 'name', Answering(column_name='answer', field='id'))
 
 
-def post_code_column(code, row_no=None):
-    return page(AnsweringCodes).row_column(table_id='answeringcodes', column=2, row_no=row_no or f'i{code.pk}',
-                                           row_data=json.dumps([code.pk, code.name, '']), inputs='')
+def post_code_column(code, row_no=None, view_class=AnsweringCodes, page_key=None):
+    """Posts from the code's row as the page sends it: page_key is its id cell as the page has it."""
+    page_key = code.pk if page_key is None else page_key
+    return page(view_class).row_column(table_id=view_class.__name__.lower(), column=2, row_no=row_no or f'i{page_key}',
+                                       row_data=json.dumps([page_key, code.name, '']), inputs='')
 
 
 def test_a_column_is_handed_a_post_from_a_row_whose_key_is_text(codes, answered):
@@ -578,6 +584,54 @@ def test_a_column_is_handed_a_post_from_a_row_whose_key_is_text(codes, answered)
         post_code_column(letters, row_no='iAB2')
 
     assert answered == ['iAB1', 'i5']
+
+
+class EscapingAnsweringCodes(AnsweringCodes):
+    @staticmethod
+    def setup_table(table):
+        AnsweringCodes.setup_table(table)
+        table.escape_cells = True
+
+
+class EscapingAnsweringCodesWithPlainKeys(AnsweringCodes):
+    """Escapes its cells for the page, but not its id column's."""
+
+    @staticmethod
+    def setup_table(table):
+        AnsweringCodes.setup_table(table)
+        table.escape_cells = True
+        table.columns[0].page_escape = False
+
+
+QUOTED = 'O\'B & <C>'
+
+
+def test_a_column_is_handed_a_post_from_a_row_whose_key_the_page_has_escaped(codes, answered):
+    quoted = Code.objects.create(id=QUOTED, name='quoted')
+
+    post_code_column(quoted, view_class=EscapingAnsweringCodes, page_key=escape(QUOTED))
+
+    assert answered == [f'i{escape(QUOTED)}']
+
+
+def test_an_escaped_key_names_another_row_where_the_page_has_it_unescaped(codes, answered):
+    quoted = Code.objects.create(id=QUOTED, name='quoted')
+
+    for view_class in AnsweringCodes, EscapingAnsweringCodesWithPlainKeys:
+        with pytest.raises(Http404):
+            post_code_column(quoted, view_class=view_class, page_key=escape(QUOTED))
+        post_code_column(quoted, view_class=view_class)
+
+    assert answered == [f'i{QUOTED}', f'i{QUOTED}']
+
+
+def test_an_escaped_row_data_id_cell_must_still_name_the_row(codes, answered):
+    quoted = Code.objects.create(id=QUOTED, name='quoted')
+
+    with pytest.raises(Http404):
+        post_code_column(quoted, view_class=EscapingAnsweringCodes, row_no=f'i{escape(QUOTED)}', page_key=escape('5'))
+
+    assert answered == []
 
 
 class Ticket(models.Model):

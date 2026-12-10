@@ -263,4 +263,5 @@ class DatatableView(TemplateView):
         except (TypeError, ValueError):
             return False
         column_id = table.table_options['column_id']
-        return isinstance(row, list) and column_id < len(row) and table.pk_value(row[column_id]) == row_id
+        return (isinstance(row, list) and column_id < len(row)
+                and table.pk_value(table.page_key(row[column_id])) == row_id)

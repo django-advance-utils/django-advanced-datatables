@@ -1,3 +1,4 @@
+import html
 import json
 import logging
 from functools import cached_property
@@ -604,10 +605,20 @@ class DatatableTable:
         well as a number. A number past what a key can hold names none."""
         if not isinstance(row_no, str) or len(row_no) < 2 or not row_no.startswith('i'):
             return None
-        key = self.pk_value(row_no[1:])
+        key = self.pk_value(self.page_key(row_no[1:]))
         if isinstance(key, int) and not -self.MAX_ROW_ID <= key <= self.MAX_ROW_ID:
             return None
         return key
+
+    def page_key(self, value):
+        """A key as the page sends it back - after a row id's ``'i'``, or in a row's id cell - as the id column holds
+        it. While the table escapes the id column's cells for the page (``page_rows``), a text key reaches the page
+        escaped and the page builds the row's id from it, so it is unescaped; otherwise it is as it came."""
+        id_column = self.setup_column_id()
+        if (isinstance(value, str) and id_column is not None and id_column.page_escape is not False
+                and self.escapes_cells()):
+            return html.unescape(value)
+        return value
 
     def refresh_rows_command(self, request, row_ids):
         ids = list(dict.fromkeys(i for i in map(self.parse_row_id, row_ids or ()) if i is not None))

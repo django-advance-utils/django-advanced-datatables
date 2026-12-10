@@ -7,6 +7,7 @@ from typing import Dict, Any
 from django.core.exceptions import BadRequest
 from django.db.models import Q
 from django.db.models.expressions import Case, F, Subquery, When
+from django.forms.models import ModelChoiceIteratorValue
 from django.forms.widgets import Select
 
 from django_datatables.escaping import page_cell
@@ -168,7 +169,8 @@ class ColumnBase:
                 posted = self.option_value(posted)
                 for value, _text in self.offered_options():
                     if self.option_value(value) == posted:
-                        return value
+                        # A form field's choices wrap each row's key with the row; the key is what is saved.
+                        return value.value if isinstance(value, ModelChoiceIteratorValue) else value
         raise BadRequest('The value is not one the column offers')
 
     def setup_edit(self):

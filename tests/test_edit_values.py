@@ -21,6 +21,7 @@ if not settings.configured:
 import json  # noqa: E402
 
 from ajax_helpers.mixins import AjaxHelpers  # noqa: E402
+from django import forms  # noqa: E402
 from django.contrib.auth.models import AnonymousUser  # noqa: E402
 from django.core.exceptions import BadRequest  # noqa: E402
 from django.core.management import call_command  # noqa: E402
@@ -207,6 +208,42 @@ def test_a_team_a_narrowed_select_offers_is_saved(player, teams):
     edit(player, TEAM, [str(teams['Alder'].pk), 'Alder'], view_class=PlayersInSomeTeams)
 
     assert fresh(player) == (1, teams['Alder'].pk)
+
+
+class FormFieldTeamsColumn(ColumnBase):
+    """Offers the teams a form field lists, whose options carry each team along with its key."""
+
+    def setup_edit(self):
+        super().setup_edit()
+        self.options.update(self.dropdown_edit(
+            forms.ModelChoiceField(queryset=self.model.objects.filter(name__startswith='A'), required=False).choices))
+
+
+class PlayersInFormFieldTeams(Players):
+    @staticmethod
+    def setup_table(table):
+        table.edit_fields = ['position', 'team__name']
+        table.add_columns('id', 'position',
+                          FormFieldTeamsColumn(column_name='team__name', field='name', model=Team, table=table))
+
+
+def test_a_team_a_form_fields_choices_offer_is_saved(player, teams):
+    edit(player, TEAM, [str(teams['Alder'].pk), 'Alder'], view_class=PlayersInFormFieldTeams)
+
+    assert fresh(player) == (1, teams['Alder'].pk)
+
+
+def test_a_form_fields_blank_choice_saves_no_team(player, teams):
+    edit(player, TEAM, ['', '---------'], view_class=PlayersInFormFieldTeams)
+
+    assert fresh(player) == (1, None)
+
+
+def test_a_team_left_out_of_a_form_fields_choices_is_refused(player, teams):
+    with pytest.raises(BadRequest):
+        edit(player, TEAM, [str(teams['Birch'].pk), 'Birch'], view_class=PlayersInFormFieldTeams)
+
+    assert fresh(player) == (1, teams['Ash'].pk)
 
 
 class Position(models.IntegerChoices):
