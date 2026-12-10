@@ -514,6 +514,27 @@ def test_a_column_is_not_handed_a_post_whose_row_id_is_not_a_row_the_table_shows
     assert answered == []
 
 
+class AnsweringPeopleWithNoIdColumn(EditablePeople):
+    """A table with no id column, so its rows have no id for a post to name."""
+
+    @staticmethod
+    def setup_table(table):
+        table.filter = {'is_staff': True}
+        table.add_columns('first_name', 'last_name', Answering(column_name='answer', field='username'))
+
+
+@pytest.mark.parametrize('row_data', [
+    lambda person: json.dumps([person.first_name, person.last_name, '']),
+    lambda person: json.dumps([person.pk, person.first_name, person.last_name, '']),
+    lambda person: OMIT,
+], ids=['its cells', 'an id cell as well', 'none'])
+def test_a_post_naming_a_row_of_a_table_with_no_id_column_is_not_found(people, answered, row_data):
+    with pytest.raises(Http404):
+        post_column(AnsweringPeopleWithNoIdColumn, people['shown'], column=2, row_data=row_data(people['shown']))
+
+    assert answered == []
+
+
 @pytest.mark.parametrize('table_id', ['another', ['answeringpeople'], {'id': 1}, 7])
 def test_a_column_post_to_a_table_the_view_does_not_have_is_not_found(people, answered, table_id):
     with pytest.raises(Http404):
@@ -593,6 +614,23 @@ class EscapingAnsweringCodes(AnsweringCodes):
         table.escape_cells = True
 
 
+class EscapingAnsweringPeople(AnsweringPeople):
+    @staticmethod
+    def setup_table(table):
+        AnsweringPeople.setup_table(table)
+        table.escape_cells = True
+
+
+def test_a_column_is_handed_a_post_from_a_row_whose_number_key_the_page_has_not_escaped(people, answered):
+    post_column(EscapingAnsweringPeople, people['shown'])
+
+    with pytest.raises(Http404):
+        post_column(EscapingAnsweringPeople, people['shown'],
+                    row_data=json.dumps([people['filtered'].pk, 'Ann', 'Shown', '']))
+
+    assert answered == [f'i{people["shown"].pk}']
+
+
 class EscapingAnsweringCodesWithPlainKeys(AnsweringCodes):
     """Escapes its cells for the page, but not its id column's."""
 
@@ -612,6 +650,16 @@ def test_a_column_is_handed_a_post_from_a_row_whose_key_the_page_has_escaped(cod
     post_code_column(quoted, view_class=EscapingAnsweringCodes, page_key=escape(QUOTED))
 
     assert answered == [f'i{escape(QUOTED)}']
+
+
+@pytest.mark.parametrize('key', ['&amp;', '&lt;b&gt;'])
+def test_a_key_that_is_entity_text_is_unescaped_once(codes, answered, key):
+    """The page escapes it again (``&amp;amp;``), so it is read back as the entity text, not what that text names."""
+    entity = Code.objects.create(id=key, name='entity')
+
+    post_code_column(entity, view_class=EscapingAnsweringCodes, page_key=escape(key))
+
+    assert answered == [f'i{escape(key)}']
 
 
 def test_an_escaped_key_names_another_row_where_the_page_has_it_unescaped(codes, answered):

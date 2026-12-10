@@ -323,6 +323,26 @@ def name_of(player):
     return Player.objects.values_list('name', flat=True).get(pk=player.pk)
 
 
+class PlayersNamedAfterTeams(Players):
+    """The name, a text field, edited with a select from a form field that keys each team by its name, not its pk."""
+
+    @staticmethod
+    def setup_table(table):
+        table.edit_fields = ['name']
+        table.add_columns('id', ChoiceColumn(
+            column_name='name', field='name', table=table,
+            choices=forms.ModelChoiceField(queryset=Team.objects.order_by('pk'), to_field_name='name').choices))
+
+
+def test_a_form_fields_choice_saves_the_field_it_is_keyed_by(player, teams):
+    edit(player, POSITION, ['Alder', ''], view_class=PlayersNamedAfterTeams)
+    assert name_of(player) == 'Alder'
+
+    with pytest.raises(BadRequest):
+        edit(player, POSITION, [str(teams['Birch'].pk), ''], view_class=PlayersNamedAfterTeams)
+    assert name_of(player) == 'Alder'
+
+
 def test_a_text_choice_in_a_group_is_saved_and_the_groups_label_is_not(player):
     edit(player, POSITION, ['Sam', 'Sam'], view_class=PlayersByGroupedName)
     assert name_of(player) == 'Sam'
