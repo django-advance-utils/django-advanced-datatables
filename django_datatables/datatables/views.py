@@ -223,8 +223,23 @@ class DatatableView(TemplateView):
         return self.command_response('reload')
 
     def row_column(self, **kwargs):
-        self.setup_tables(kwargs['table_id'])
-        column = self.tables[kwargs['table_id']].columns[kwargs['column']]
+        """Hand a post from an input in a row's cell (``django_datatables.b_r``) to its column's own ``row_column``.
+
+        The table, the column's index and the row's id all come from the page, so the table is set up as it is drawn
+        and each is checked before the column is called: an unknown table or column, or a row outside the rows the
+        page's table is drawn from - the view's ``get_table_query``, with the table's filters, exclude and
+        ``view_filter`` (``table_shows_row``) - is not found (404).
+        """
+        table = self.table_named(kwargs.get('table_id'))
+        if table is None:
+            raise Http404('No such table')
+        self.setup_tables(table_id=table.table_id)
+        column = table.column_at(kwargs.get('column'))
+        if column is None:
+            raise Http404('No such column')
+        row_id = table.parse_row_id(kwargs.get('row_no'))
+        if row_id is None or not self.table_shows_row(table, row_id):
+            raise Http404('No such row in the table')
         if hasattr(column, 'row_column'):
             response = getattr(column, 'row_column')(**kwargs)
             if hasattr(response, '__class__') and issubclass(response.__class__, HttpResponseBase):

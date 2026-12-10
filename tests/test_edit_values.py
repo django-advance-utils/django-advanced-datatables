@@ -1,0 +1,209 @@
+"""A row edit made with a select - a ``ChoiceColumn``'s choices, or the rows a foreign key can point to - saves only a
+value the select offers.
+
+The page sends the cell back as ``[value, text]``, the value as its option carries it. It is matched to one of the
+select's options and that choice's own value is saved; a value no option has, or a cell that is not a pair, is refused
+and nothing is saved.
+"""
+
+import django
+import pytest
+from django.conf import settings
+
+if not settings.configured:
+    settings.configure(
+        INSTALLED_APPS=['django.contrib.contenttypes', 'django.contrib.auth', 'django_datatables'],
+        DATABASES={'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': ':memory:'}},
+        USE_TZ=True,
+    )
+    django.setup()
+
+import json  # noqa: E402
+
+from ajax_helpers.mixins import AjaxHelpers  # noqa: E402
+from django.contrib.auth.models import AnonymousUser  # noqa: E402
+from django.core.exceptions import BadRequest  # noqa: E402
+from django.core.management import call_command  # noqa: E402
+from django.db import connection, models  # noqa: E402
+from django.test import RequestFactory  # noqa: E402
+
+from django_datatables.columns import ChoiceColumn, ColumnBase  # noqa: E402
+from django_datatables.datatables import DatatableView  # noqa: E402
+
+POSITIONS = ((0, 'Goal'), (1, 'Back'), (2, 'Forward'))
+
+
+class Team(models.Model):
+    name = models.CharField(max_length=20)
+
+    class Meta:
+        app_label = 'django_datatables'
+
+
+class Player(models.Model):
+    name = models.CharField(max_length=20)
+    position = models.IntegerField(null=True, choices=POSITIONS)
+    team = models.ForeignKey(Team, null=True, on_delete=models.CASCADE)
+
+    class Meta:
+        app_label = 'django_datatables'
+
+
+@pytest.fixture
+def teams():
+    call_command('migrate', verbosity=0)
+    with connection.schema_editor() as editor:
+        editor.create_model(Team)
+        editor.create_model(Player)
+    made = {name: Team.objects.create(name=name) for name in ('Ash', 'Alder', 'Birch')}
+    yield made
+    with connection.schema_editor() as editor:
+        editor.delete_model(Player)
+        editor.delete_model(Team)
+
+
+@pytest.fixture
+def player(teams):
+    return Player.objects.create(name='Pat', position=1, team=teams['Ash'])
+
+
+class Players(AjaxHelpers, DatatableView):
+    """Each player's position and team edited in place, with a select: the position's field has choices, so its
+    column is a ``ChoiceColumn``, and the team's select offers every team."""
+
+    model = Player
+    ajax_commands = ['row']
+
+    @staticmethod
+    def setup_table(table):
+        table.edit_fields = ['position', 'team__name']
+        table.add_columns('id', 'position', 'team__name')
+
+
+def page(view_class=Players):
+    built = view_class()
+    built.request = RequestFactory().post('/')
+    built.request.user = AnonymousUser()
+    built.add_tables()
+    return built
+
+
+POSITION, TEAM = 1, 2
+
+
+def edit(player, column, cell, view_class=Players):
+    """Post an edit of one cell as the page does: the whole row, with the edited cell as ``cell``."""
+    row = [player.pk, [str(player.position), ''], [str(player.team_id), '']]
+    row[column] = cell
+    return page(view_class).row_edit(table_id=view_class.__name__.lower(), row_no=f'i{player.pk}', changed=[column],
+                                     row_data=json.dumps(row))
+
+
+def fresh(player):
+    return Player.objects.values_list('position', 'team_id').get(pk=player.pk)
+
+
+def test_a_choice_the_select_offers_is_saved(player):
+    response = edit(player, POSITION, ['2', 'Forward'])
+
+    assert json.loads(response.content)[0]['function'] == 'refresh_row'
+    assert fresh(player) == (2, player.team_id)
+
+
+@pytest.mark.parametrize('value', ['99', 99, '-1', '1.0', 'Back', '', None, True, [1], {'1': 1}])
+def test_a_choice_the_select_does_not_offer_is_refused(player, value):
+    with pytest.raises(BadRequest):
+        edit(player, POSITION, [value, 'Forward'])
+
+    assert fresh(player) == (1, player.team_id)
+
+
+@pytest.mark.parametrize('cell', ['2', 2, [], {'0': '2'}, None])
+def test_a_choice_cell_that_is_not_a_value_and_its_text_is_refused(player, cell):
+    """The page sends a select's cell as ``[value, text]``; read as one, the first character of ``'2'`` was saved."""
+    with pytest.raises(BadRequest):
+        edit(player, POSITION, cell)
+
+    assert fresh(player) == (1, player.team_id)
+
+
+class PlayersWithNoPosition(Players):
+    """The position's choices given to the column, one of them ``None``."""
+
+    @staticmethod
+    def setup_table(table):
+        table.edit_fields = ['position', 'team__name']
+        table.add_columns('id', ChoiceColumn(column_name='position', field='position', table=table,
+                                             choices=POSITIONS + ((None, 'Unassigned'),)), 'team__name')
+
+
+def test_the_choice_itself_is_saved_rather_than_the_text_its_option_carries(player):
+    """A ``None`` choice's option carries ``''``, which the field could not save."""
+    edit(player, POSITION, ['', 'Unassigned'], view_class=PlayersWithNoPosition)
+
+    assert fresh(player) == (None, player.team_id)
+
+
+def test_a_choice_column_that_drew_no_select_saves_nothing(player):
+    """A column made with no table (or one whose table did not list it in ``edit_fields``) draws no select, so it
+    offers no choice to save."""
+    column = ChoiceColumn(column_name='position', field='position', choices=POSITIONS)
+
+    with pytest.raises(BadRequest):
+        column.alter_object(player, ['2', 'Forward'])
+
+    assert fresh(player) == (1, player.team_id)
+
+
+def test_a_team_the_select_offers_is_saved(player, teams):
+    edit(player, TEAM, [str(teams['Birch'].pk), 'Birch'])
+
+    assert fresh(player) == (1, teams['Birch'].pk)
+
+
+@pytest.mark.parametrize('value', ['999', 999, 'x', '', None, '1.5', [1]])
+def test_a_team_the_select_does_not_offer_is_refused(player, value):
+    with pytest.raises(BadRequest):
+        edit(player, TEAM, [value, 'Birch'])
+
+    assert fresh(player) == (1, player.team_id)
+
+
+@pytest.mark.parametrize('cell', [lambda team: str(team.pk), lambda team: team.pk, lambda team: [], lambda team: None],
+                         ids=['bare id', 'bare number', 'empty', 'none'])
+def test_a_team_cell_that_is_not_an_id_and_its_text_is_refused(player, teams, cell):
+    """The page sends a select's cell as ``[id, text]``; read as one, a bare id's first character was saved."""
+    with pytest.raises(BadRequest):
+        edit(player, TEAM, cell(teams['Birch']))
+
+    assert fresh(player) == (1, teams['Ash'].pk)
+
+
+class SomeTeamsColumn(ColumnBase):
+    """Offers only the teams whose name starts with an A."""
+
+    def setup_edit(self):
+        super().setup_edit()
+        self.options.update(self.dropdown_edit(
+            list(self.model.objects.filter(name__startswith='A').values_list('id', 'name'))))
+
+
+class PlayersInSomeTeams(Players):
+    @staticmethod
+    def setup_table(table):
+        table.edit_fields = ['position', 'team__name']
+        table.add_columns('id', 'position',
+                          SomeTeamsColumn(column_name='team__name', field='name', model=Team, table=table))
+
+
+def test_a_team_left_out_of_a_narrowed_select_is_refused(player, teams):
+    with pytest.raises(BadRequest):
+        edit(player, TEAM, [str(teams['Birch'].pk), 'Birch'], view_class=PlayersInSomeTeams)
+
+    assert fresh(player) == (1, teams['Ash'].pk)
+
+
+def test_a_team_a_narrowed_select_offers_is_saved(player, teams):
+    edit(player, TEAM, [str(teams['Alder'].pk), 'Alder'], view_class=PlayersInSomeTeams)
+
+    assert fresh(player) == (1, teams['Alder'].pk)

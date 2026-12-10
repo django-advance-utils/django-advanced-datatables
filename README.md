@@ -263,6 +263,10 @@ def setup_table(table):
 
 The view's `row_edit` saves an edited cell only in a column listed in `edit_fields`, and only on a row the page's table is drawn from -- the view's `get_table_query`, with the table's filters, exclude and `view_filter` -- since the column and the row both arrive from the page. Any other column is refused (403), and any other row is not found (404). `row_refresh` answers `null` for a row outside them.
 
+A column edited with a select -- a `ChoiceColumn`, or a foreign key such as `company__name` -- saves only a value its select offers: one of the column's choices, or one of the rows the select lists. The page sends the cell back as `[value, text]`, with the value as its option carries it (text, and `''` for a `None` choice); it is matched to an option and that choice's own value is saved. A value no option has, or a cell that is not such a pair, is refused (400, `BadRequest`) and nothing is saved. A column that drew no select -- one made without its table, or not listed in `edit_fields` when it was made -- offers nothing, so an edit to it is refused too. A column that narrows its select by calling `dropdown_edit` with fewer choices narrows what an edit may save with it.
+
+An input a column draws in each row posts to the view's `row_column` (`django_datatables.b_r`), which hands the post to the column's own `row_column`. It is checked as `row_edit` is: an unknown table or column, or a row outside the rows the page's table is drawn from, is not found (404), and the column is not called.
+
 ### Row Actions (AJAX Commands)
 
 Handle row-level actions from buttons:

@@ -523,19 +523,21 @@ class DatatableTable:
     def refresh_row(self, request, row_id):
         return JsonResponse([self.refresh_row_command(request, row_id)], safe=False)
 
+    def column_at(self, index):
+        """The column at this index, or None: an index from the page may be anything."""
+        try:
+            index = int(index)
+        except (TypeError, ValueError):
+            return None
+        return self.columns[index] if 0 <= index < len(self.columns) else None
+
     def editable_column(self, index):
         """The column at this index when the table made it editable in place (``edit_fields``), else None.
 
         Every column has ``alter_object``, so a row edit must ask first: only the columns in ``edit_fields`` are drawn
         with an input, and the index arrives from the page."""
-        try:
-            index = int(index)
-        except (TypeError, ValueError):
-            return None
-        if not 0 <= index < len(self.columns):
-            return None
-        column = self.columns[index]
-        return column if column.column_name in self.edit_fields else None
+        column = self.column_at(index)
+        return column if column is not None and column.column_name in self.edit_fields else None
 
     def shows_row(self, pk):
         """Whether the table's own query - its filters, exclude, ``extra_filters`` and ``view_filter`` - gives the row

@@ -4,6 +4,7 @@ import re
 from types import MethodType
 from typing import Dict, Any
 
+from django.core.exceptions import BadRequest
 from django.db.models import Q
 from django.db.models.expressions import Case, F, Subquery, When
 from django.forms.widgets import Select
@@ -40,6 +41,8 @@ class ColumnBase:
     _search_field = None
     search = None
     edit_type = None
+    # The (value, text) choices an edit's select offers (dropdown_edit), or None for a column that drew no select.
+    edit_choices = None
 
     # Which element of a field_array row_result the Excel / clipboard export should use.
     # None exports the value as-is; link-style columns whose row_result is [ref, text] set
@@ -124,12 +127,37 @@ class ColumnBase:
             self.row_result = MethodType(self.__row_result, self)
 
     def dropdown_edit(self, choices):
+        # Kept as the select offers them, so that an edit saves only one of them (offered_choice).
+        self.edit_choices = list(choices)
         options = self.table.edit_options.get(self.column_name, {})
         attrs = {} if options.get('select2') else {'onchange': '$(this).blur()', 'onfocusout': f'{EDIT_SEND}'}
         return {'render': [render_replace(column=self.column_name + ':1', html=EDIT_CELL_HTML)],
                 'field_array': True,
-                'input_html': Select(choices=choices).render('', '', attrs=attrs),
+                'input_html': Select(choices=self.edit_choices).render('', '', attrs=attrs),
                 'edit_options': options}
+
+    @staticmethod
+    def option_value(value):
+        """A choice's value as its option in the edit's select carries it, and the page posts it back: as text, and
+        ``''`` for ``None``, as Django's ``Select`` writes it."""
+        return '' if value is None else str(value)
+
+    def offered_choice(self, cell):
+        """The choice an edit's select offers that the page posted, as the column has it.
+
+        The page sends a select's cell back as ``[value, text]``, the value as its option carries it
+        (``option_value``). That value is matched to the choices the select was drawn with (``dropdown_edit``) and the
+        choice's own value is returned, so what is saved is one of them rather than the text posted. A value no option
+        has, a cell that is not a ``[value, text]`` pair, or a column that drew no select is refused (``BadRequest``):
+        the edit saves nothing."""
+        if self.edit_choices is not None and isinstance(cell, (list, tuple)) and cell:
+            posted = cell[0]
+            if posted is None or isinstance(posted, (str, int)):
+                posted = self.option_value(posted)
+                for value, _text in self.edit_choices:
+                    if self.option_value(value) == posted:
+                        return value
+        raise BadRequest('The value is not one the column offers')
 
     def setup_edit(self):
         if '__' in self.field:
@@ -148,7 +176,8 @@ class ColumnBase:
 
     def alter_object(self, row_object, value):
         if self.edit_type == 'FK':
-            setattr(row_object, self.field[0][:self.field[0].find('__')] + '_id', value[0])
+            # Only a row the select offers: the page posts the id.
+            setattr(row_object, self.field[0][:self.field[0].find('__')] + '_id', self.offered_choice(value))
         else:
             setattr(row_object, self.field, value)
         row_object.save()

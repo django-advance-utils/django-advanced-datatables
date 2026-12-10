@@ -434,3 +434,90 @@ def test_rows_whose_key_is_text_holding_digits_are_refreshed(codes, view_class):
     field reads them."""
     assert reply(page(view_class).row_refresh(row_no='i5'))['function'] == 'refresh_row'
     assert sorted(reply(page(view_class).row_refresh_many(row_nos=['i5', 'i7', 'i9']))['rows']) == ['i5', 'i7']
+
+
+class Answering(ColumnBase):
+    """A column drawn with an input in each row, whose posts (``django_datatables.b_r``) the view's ``row_column``
+    hands to the column's own ``row_column``. It notes each row it is asked about."""
+
+    rows = []
+
+    def row_column(self, **kwargs):
+        self.rows.append(kwargs['row_no'])
+        return 'null'
+
+
+ANSWER = 3
+
+
+class AnsweringPeople(EditablePeople):
+    @staticmethod
+    def setup_table(table):
+        EditablePeople.setup_table(table)
+        table.add_columns(Answering(column_name='answer', field='id'))
+
+
+class NarrowedAnsweringPeople(AnsweringPeople, NarrowedPeople):
+    pass
+
+
+@pytest.fixture
+def answered():
+    Answering.rows = []
+    return Answering.rows
+
+
+def post_column(view_class, person, table_id=None, column=ANSWER, row_no=...):
+    """Post from the input in a row's cell, as ``django_datatables.b_r`` does; by default the person's row."""
+    return page(view_class).row_column(
+        table_id=view_class.__name__.lower() if table_id is None else table_id, column=column,
+        row_no=f'i{person.pk}' if row_no is ... else row_no, row_data='[]', inputs='')
+
+
+def test_a_column_is_handed_a_post_from_a_row_the_table_shows(people, answered):
+    response = post_column(AnsweringPeople, people['shown'])
+
+    assert reply(response)['function'] == 'null'
+    assert answered == [f'i{people["shown"].pk}']
+
+
+@pytest.mark.parametrize('person', ['filtered', 'view_filtered'])
+def test_a_column_is_not_handed_a_post_from_a_row_the_tables_filters_leave_out(people, answered, person):
+    with pytest.raises(Http404):
+        post_column(AnsweringPeople, people[person])
+
+    assert answered == []
+
+
+def test_a_column_is_not_handed_a_post_from_a_row_the_views_table_query_leaves_out(people, answered):
+    other = User.objects.create(username='other', first_name='Di', last_name='Shown', is_staff=True)
+
+    with pytest.raises(Http404):
+        post_column(NarrowedAnsweringPeople, people['shown'])
+    post_column(NarrowedAnsweringPeople, other)
+
+    assert answered == [f'i{other.pk}']
+
+
+@pytest.mark.parametrize('row_no', ['7', 'i', 'i-1', 'ix', 'i99999', None, ['i1']])
+def test_a_column_is_not_handed_a_post_whose_row_id_is_not_a_row_the_table_shows(people, answered, row_no):
+    with pytest.raises(Http404):
+        post_column(AnsweringPeople, people['shown'], row_no=row_no)
+
+    assert answered == []
+
+
+@pytest.mark.parametrize('table_id', ['another', ['answeringpeople'], {'id': 1}, 7])
+def test_a_column_post_to_a_table_the_view_does_not_have_is_not_found(people, answered, table_id):
+    with pytest.raises(Http404):
+        post_column(AnsweringPeople, people['shown'], table_id=table_id)
+
+    assert answered == []
+
+
+@pytest.mark.parametrize('column', [4, -1, 'answer', None])
+def test_a_column_post_to_a_column_the_table_does_not_have_is_not_found(people, answered, column):
+    with pytest.raises(Http404):
+        post_column(AnsweringPeople, people['shown'], column=column)
+
+    assert answered == []
