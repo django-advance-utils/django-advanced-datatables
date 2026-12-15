@@ -424,7 +424,31 @@ table.table_options['no_col_search'] = True
 table.table_options['scrollX'] = True
 table.table_options['ajax_url'] = '/custom/ajax/url/'
 table.table_options['row_href'] = [render_replace(column='id', html='/detail/%1%/')]
+table.table_options['sticky_header'] = True
 ```
+
+### Sticky column headings
+
+`table.table_options['sticky_header'] = True` keeps a table's column headings in view while its rows scroll under
+them. The headings stick to the top of whatever scrolls the table: the window, or the nearest box with its `overflow`
+set. Off by default.
+
+Where they stop is `--dt-sticky-header-top`, 0 unless something sets it. A page with a bar fixed over the window sets
+it to the bar's height once, for every table, and back to 0 inside a box that scrolls on its own:
+
+```css
+body { --dt-sticky-header-top: 56px; }
+.modal-body { --dt-sticky-header-top: 0px; }
+```
+
+A table can give its own instead, as a CSS length or a number of pixels, and it wins over the page's:
+`table.table_options['sticky_header'] = '4rem'`.
+
+The headings take a background so the rows don't show through them, `--dt-sticky-header-background` (white unless set;
+a dark theme sets its own). A table that scrolls (`scrollX`, `scrollY`) sticks the box DataTables keeps its headings
+in; any other table sticks its `thead`. A box between the table and the one that scrolls must leave its `overflow`
+visible: a sticky element sticks inside its nearest box that clips, so one with `overflow: hidden` holds the headings
+in place.
 
 ### While a table is built
 

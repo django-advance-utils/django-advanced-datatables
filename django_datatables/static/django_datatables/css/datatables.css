@@ -367,3 +367,23 @@ table.datatable-pending:not(.dataTable) {
         animation-duration: 2s;
     }
 }
+
+/* sticky_header: the column headings stay in view while the rows scroll under them. filtered-datatable.js puts
+   dt-sticky-header on the table's container. The headings stick to the top of whatever scrolls the table, the window
+   or the nearest box with its overflow set, at --dt-sticky-header-top: 0 unless the page sets it (a page with a bar
+   fixed over the window sets it to the bar's height) or the option gives a length of its own.
+
+   A table that scrolls (scrollX, scrollY) keeps its headings in a table of their own above the rows, .dt-scroll-head,
+   and that box is what sticks. DataTables writes position: relative on it inline, hence !important. A table that does
+   not scroll sticks its thead. Only the container's own headings: the paths are spelled out child by child, for the
+   dom option's markup and the layout option's, so a table nested in one of its rows is left alone. The background
+   hides the rows passing under the headings: --dt-sticky-header-background, white unless the page sets it. */
+.dt-container.dt-sticky-header > .dt-scroll > .dt-scroll-head,
+.dt-container.dt-sticky-header > .dt-layout-row > .dt-layout-cell > .dt-scroll > .dt-scroll-head,
+.dt-container.dt-sticky-header > table.dataTable > thead,
+.dt-container.dt-sticky-header > .dt-layout-row > .dt-layout-cell > table.dataTable > thead {
+    position: sticky !important;
+    top: var(--dt-sticky-header-top, 0px);
+    z-index: 2;
+    background-color: var(--dt-sticky-header-background, #fff);
+}

@@ -1170,6 +1170,22 @@ if (typeof django_datatables === 'undefined') {
                     }
                 })
             }
+            var sticky_header = dataTable_setup.sticky_header
+            if (sticky_header !== undefined && sticky_header !== null && sticky_header !== false) {
+                // The column headings stay in view while the rows scroll under them (datatables.css). The class goes
+                // on the table's container at preInit, once DataTables has built it and before the first draw, so
+                // the headings never draw unstuck first. true leaves where they stop to the page's
+                // --dt-sticky-header-top; a length (or a number of pixels) is the table's own and wins over the page.
+                $('#' + this.table_id).one('preInit.dt', function (e, settings) {
+                    var container = settings.nTableWrapper
+                    container.classList.add('dt-sticky-header')
+                    if (typeof sticky_header === 'number') {
+                        container.style.setProperty('--dt-sticky-header-top', sticky_header + 'px')
+                    } else if (typeof sticky_header === 'string') {
+                        container.style.setProperty('--dt-sticky-header-top', sticky_header)
+                    }
+                })
+            }
             if (typeof (tablesetup.tableOptions.rowGroup) != 'undefined') {
                 dataTable_setup['rowGroup'] =
                     {
