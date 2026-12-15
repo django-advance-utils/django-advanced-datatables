@@ -424,7 +424,40 @@ table.table_options['no_col_search'] = True
 table.table_options['scrollX'] = True
 table.table_options['ajax_url'] = '/custom/ajax/url/'
 table.table_options['row_href'] = [render_replace(column='id', html='/detail/%1%/')]
+table.table_options['sticky_header'] = True
 ```
+
+### Sticky column headings
+
+`table.table_options['sticky_header'] = True` keeps a table's column headings in view while its rows scroll under
+them. The headings stick to the top of whatever scrolls the table: the window, or the nearest box with its `overflow`
+set. Off by default.
+
+Where they stop is `--dt-sticky-header-top`, 0 unless something sets it. A page with a bar fixed over the window sets
+it to the bar's height once, for every table, and back to 0 inside a box that scrolls on its own:
+
+```css
+body { --dt-sticky-header-top: 56px; }
+.modal-body { --dt-sticky-header-top: 0px; }
+```
+
+A table can give its own instead, and it wins over the page's: a CSS length (`'4rem'`, `'calc(4rem + 2px)'`,
+`'var(--bar-height)'`) or a number of pixels (`56`, or `'56'`). So `0` turns the option on at 0px; only `False` or
+`None` turns it off. Any other string (`'auto'`, `'inherit'`, a word) is refused with a console warning, and the
+headings stop where the page says.
+
+The headings take a background so the rows don't show through them, `--dt-sticky-header-background`. It is white
+unless set (a dark theme sets its own), and it shows whether or not the headings are stuck. Their `z-index` is
+`--dt-sticky-header-z-index`, 10 unless set: over a raised control in a row, under a fixed navigation bar, a modal
+and a row's dropdown menu.
+
+A table that scrolls (`scrollX`, `scrollY`) sticks the box DataTables keeps its headings in. Any other table sticks
+its `thead`, and its borders are left as the page draws them. Where those are collapsed (Bootstrap collapses every
+table), the rule under the headings is drawn with the table and stays behind once they stick, so while they are held
+over the rows the headings draw one of their own: `--dt-sticky-header-rule`, DataTables' heading rule unless set. At
+rest the table looks exactly as it does without the option. Either works whatever a `dom` string or a `layout` puts
+round the table. A box between the table and the one that scrolls must leave its `overflow` visible: a sticky element
+sticks inside its nearest box that clips, so one with `overflow: hidden` holds the headings in place.
 
 ### While a table is built
 

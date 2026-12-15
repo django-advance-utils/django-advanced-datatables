@@ -367,3 +367,39 @@ table.datatable-pending:not(.dataTable) {
         animation-duration: 2s;
     }
 }
+
+/* sticky_header: the column headings stay in view while the rows scroll under them. filtered-datatable.js puts
+   dt-sticky-header on the table's container, where the option's own --dt-sticky-header-top goes, and marks what
+   sticks with dt-sticky-header-target. The headings stick to the top of whatever scrolls the table, the window or the
+   nearest box with its overflow set, at --dt-sticky-header-top: 0 unless the page sets it (a page with a bar fixed
+   over the window sets it to the bar's height) or the option gives a length of its own.
+
+   A table that scrolls (scrollX, scrollY) keeps its headings in a table of their own above the rows, .dt-scroll-head,
+   and that box is what sticks. DataTables writes position: relative on it inline, hence !important. A table that does
+   not scroll sticks its thead. The node itself is marked, so a dom string or a layout may wrap the table in anything,
+   and a table nested in one of the rows is left alone.
+
+   The background hides the rows passing under the headings: --dt-sticky-header-background, white unless the page sets
+   it. It shows at rest as well as when stuck. z-index: over anything a row raises (Bootstrap's focused input group
+   is 3 or 5), under a fixed navigation bar, a modal and a row's menu (1000 and up). */
+.dt-sticky-header-target {
+    position: sticky !important;
+    top: var(--dt-sticky-header-top, 0px);
+    z-index: var(--dt-sticky-header-z-index, 10);
+    background-color: var(--dt-sticky-header-background, #fff);
+}
+
+/* The rule under a stuck thead. The page's borders are left as they are: Bootstrap's reboot collapses every table, and
+   Bootstrap 5 draws some of its rules on rows and row groups, which separate borders would lose. A collapsed border
+   is drawn with the table rather than the headings, so once they stick their rule stays behind and scrolls off with
+   the rows. filtered-datatable.js marks the thead dt-sticky-header-stuck while it is held over the rows, and only then
+   do its bottom cells draw a rule of their own, an inset shadow, which moves with them: at rest the table is drawn
+   exactly as without the option. --dt-sticky-header-rule is its colour, DataTables' own heading rule unless set.
+   The bottom cells are the ones that reach the thead's last row, which the script marks dt-sticky-header-bottom:
+   that row's own and any spanning down to it, but not one that spans rows and stops short of the last.
+   Bootstrap 5 paints a cell's accent (table-active, a striped or contextual colour) as an inset shadow of its own, so
+   that one is kept under the rule, read through the same variables (5.3's, which fall back to 5.1's). */
+thead.dt-sticky-header-target.dt-sticky-header-stuck > tr > .dt-sticky-header-bottom {
+    box-shadow: inset 0 -1px 0 var(--dt-sticky-header-rule, rgba(0, 0, 0, 0.3)),
+        inset 0 0 0 9999px var(--bs-table-bg-state, var(--bs-table-bg-type, var(--bs-table-accent-bg, transparent)));
+}

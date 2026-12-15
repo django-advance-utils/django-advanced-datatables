@@ -3,6 +3,75 @@ if (typeof django_datatables === 'undefined') {
         var setup = {};
         var DataTables = {};
 
+        // A sticky thead (sticky_header on a table that does not scroll) is marked dt-sticky-header-stuck while it is
+        // held away from where it sits, which is while it overlaps the rows, and its table's borders are collapsed.
+        // The page's own borders are left as they are, and a collapsed border is drawn with the table, so the rule
+        // under the headings stays behind and scrolls off with the rows; datatables.css draws one on the stuck
+        // headings instead. Separated borders are the cells' own and move with them, so they need none. Checked once
+        // a frame at most, on any scroll in the page (scroll events do not bubble, so it listens in the capture
+        // phase), on a resize and on a draw, which can shorten the table under stuck headings. It stops once the
+        // table is destroyed or gone from the page.
+        //
+        // The rule goes under the cells that reach the thead's last row, marked dt-sticky-header-bottom: that row's
+        // own, and any cell above spanning down to it. A cell spanning rows that stops short of the last, as one can
+        // in a heading three rows deep, is not marked. The marks are set each time the headings stick, and again on
+        // the next check after a draw or a change of the columns shown, which can lay the heading out again.
+        function watch_stuck_thead(settings) {
+            var table = settings.nTable
+            var thead = settings.nTHead
+            var tbody = settings.nTBody
+            var queued = false
+            var remark = true
+            var mark_bottom_cells = function () {
+                var rows = thead.rows
+                for (var r = 0; r < rows.length; r++) {
+                    var cells = rows[r].cells
+                    for (var c = 0; c < cells.length; c++) {
+                        cells[c].classList.toggle('dt-sticky-header-bottom', r + cells[c].rowSpan >= rows.length)
+                    }
+                }
+            }
+            var check = function () {
+                queued = false
+                if (!thead.isConnected) {
+                    stop()
+                    return
+                }
+                var stuck = thead.getBoundingClientRect().bottom > tbody.getBoundingClientRect().top + 0.5 &&
+                    getComputedStyle(table).borderCollapse === 'collapse'
+                if (stuck && (remark || !thead.classList.contains('dt-sticky-header-stuck'))) {
+                    mark_bottom_cells()
+                    remark = false
+                }
+                thead.classList.toggle('dt-sticky-header-stuck', stuck)
+            }
+            var queue = function () {
+                if (!queued) {
+                    queued = true
+                    requestAnimationFrame(check)
+                }
+            }
+            var relayout = function () {
+                remark = true
+                queue()
+            }
+            var stop = function () {
+                document.removeEventListener('scroll', queue, true)
+                window.removeEventListener('resize', queue)
+                $(table).off('draw.dt column-visibility.dt', relayout)
+            }
+            document.addEventListener('scroll', queue, {capture: true, passive: true})
+            window.addEventListener('resize', queue, {passive: true})
+            $(table).on('draw.dt column-visibility.dt', relayout)
+            $(table).on('destroy.dt', function (e) {
+                // A table nested in one of its rows sends its own destroy up through this one.
+                if (e.target === table) {
+                    stop()
+                }
+            })
+            queue()
+        }
+
         function deselect(table_id, items){
             django_datatables.DataTables[table_id].selected = django_datatables.DataTables[table_id].selected.filter(function(v){
                 return items.indexOf(v) == -1;
@@ -1167,6 +1236,46 @@ if (typeof django_datatables === 'undefined') {
                     if (loading) {
                         settings.oLanguage.sLoadingRecords = '<span class="datatable-loading-records">' +
                             '<span class="datatable-loading-spinner" aria-hidden="true"></span>' + loading + '</span>'
+                    }
+                })
+            }
+            var sticky_header = dataTable_setup.sticky_header
+            if (sticky_header !== undefined && sticky_header !== null && sticky_header !== false) {
+                // The column headings stay in view while the rows scroll under them (datatables.css). The classes go
+                // on at preInit, once DataTables has built the table and before the first draw, so the headings never
+                // draw unstuck first. What sticks is marked itself, whatever a dom string or a layout wraps it in:
+                // the box DataTables keeps the headings in when the table scrolls (scrollX, scrollY), else the
+                // thead, which is watched for when it is stuck (watch_stuck_thead).
+                //
+                // true leaves where they stop to the page's --dt-sticky-header-top. A number, or a string of one, is
+                // pixels; any other string must be a CSS length. Either is the table's own and wins over the page's.
+                // Anything else would leave the headings' top invalid or auto, and they would not stick at all, so it
+                // is refused, with a warning, for the page's. A length is what fits in calc(): that takes 4rem, 10%,
+                // calc(...) and var(...), and refuses auto, the CSS-wide keywords (inherit, unset...) and words.
+                var sticky_top = null
+                if (typeof sticky_header === 'number') {
+                    sticky_top = sticky_header + 'px'
+                } else if (typeof sticky_header === 'string' && sticky_header.trim() !== '') {
+                    if (/^\s*-?(\d+\.?\d*|\.\d+)\s*$/.test(sticky_header)) {
+                        sticky_top = sticky_header.trim() + 'px'
+                    } else if (window.CSS && CSS.supports('top', 'calc(' + sticky_header + ')')) {
+                        sticky_top = sticky_header
+                    } else {
+                        console.warn('sticky_header: "' + sticky_header + '" is not a CSS length; using the page\'s ' +
+                            '--dt-sticky-header-top')
+                    }
+                }
+                $('#' + this.table_id).one('preInit.dt', function (e, settings) {
+                    var container = settings.nTableWrapper
+                    container.classList.add('dt-sticky-header')
+                    if (sticky_top !== null) {
+                        container.style.setProperty('--dt-sticky-header-top', sticky_top)
+                    }
+                    if (settings.nScrollHead) {
+                        settings.nScrollHead.classList.add('dt-sticky-header-target')
+                    } else {
+                        settings.nTHead.classList.add('dt-sticky-header-target')
+                        watch_stuck_thead(settings)
                     }
                 })
             }
