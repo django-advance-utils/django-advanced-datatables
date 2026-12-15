@@ -3,6 +3,52 @@ if (typeof django_datatables === 'undefined') {
         var setup = {};
         var DataTables = {};
 
+        // A sticky thead (sticky_header on a table that does not scroll) is marked dt-sticky-header-stuck while it is
+        // held away from where it sits, which is while it overlaps the rows, and its table's borders are collapsed.
+        // The page's own borders are left as they are, and a collapsed border is drawn with the table, so the rule
+        // under the headings stays behind and scrolls off with the rows; datatables.css draws one on the stuck
+        // headings instead. Separated borders are the cells' own and move with them, so they need none. Checked once
+        // a frame at most, on any scroll in the page (scroll events do not bubble, so it listens in the capture
+        // phase), on a resize and on a draw, which can shorten the table under stuck headings. It stops once the
+        // table is destroyed or gone from the page.
+        function watch_stuck_thead(settings) {
+            var table = settings.nTable
+            var thead = settings.nTHead
+            var tbody = settings.nTBody
+            var queued = false
+            var check = function () {
+                queued = false
+                if (!thead.isConnected) {
+                    stop()
+                    return
+                }
+                var stuck = thead.getBoundingClientRect().bottom > tbody.getBoundingClientRect().top + 0.5
+                thead.classList.toggle('dt-sticky-header-stuck',
+                    stuck && getComputedStyle(table).borderCollapse === 'collapse')
+            }
+            var queue = function () {
+                if (!queued) {
+                    queued = true
+                    requestAnimationFrame(check)
+                }
+            }
+            var stop = function () {
+                document.removeEventListener('scroll', queue, true)
+                window.removeEventListener('resize', queue)
+                $(table).off('draw.dt', queue)
+            }
+            document.addEventListener('scroll', queue, {capture: true, passive: true})
+            window.addEventListener('resize', queue, {passive: true})
+            $(table).on('draw.dt', queue)
+            $(table).on('destroy.dt', function (e) {
+                // A table nested in one of its rows sends its own destroy up through this one.
+                if (e.target === table) {
+                    stop()
+                }
+            })
+            queue()
+        }
+
         function deselect(table_id, items){
             django_datatables.DataTables[table_id].selected = django_datatables.DataTables[table_id].selected.filter(function(v){
                 return items.indexOf(v) == -1;
@@ -1176,19 +1222,20 @@ if (typeof django_datatables === 'undefined') {
                 // on at preInit, once DataTables has built the table and before the first draw, so the headings never
                 // draw unstuck first. What sticks is marked itself, whatever a dom string or a layout wraps it in:
                 // the box DataTables keeps the headings in when the table scrolls (scrollX, scrollY), else the
-                // thead, whose table also needs separate borders (datatables.css says why).
+                // thead, which is watched for when it is stuck (watch_stuck_thead).
                 //
                 // true leaves where they stop to the page's --dt-sticky-header-top. A number, or a string of one, is
                 // pixels; any other string must be a CSS length. Either is the table's own and wins over the page's.
-                // A string that is not a length would make the headings' top invalid, and they would not stick at
-                // all, so it is refused, with a warning, for the page's.
+                // Anything else would leave the headings' top invalid or auto, and they would not stick at all, so it
+                // is refused, with a warning, for the page's. A length is what fits in calc(): that takes 4rem, 10%,
+                // calc(...) and var(...), and refuses auto, the CSS-wide keywords (inherit, unset...) and words.
                 var sticky_top = null
                 if (typeof sticky_header === 'number') {
                     sticky_top = sticky_header + 'px'
                 } else if (typeof sticky_header === 'string' && sticky_header.trim() !== '') {
                     if (/^\s*-?(\d+\.?\d*|\.\d+)\s*$/.test(sticky_header)) {
                         sticky_top = sticky_header.trim() + 'px'
-                    } else if (window.CSS && CSS.supports('top', sticky_header)) {
+                    } else if (window.CSS && CSS.supports('top', 'calc(' + sticky_header + ')')) {
                         sticky_top = sticky_header
                     } else {
                         console.warn('sticky_header: "' + sticky_header + '" is not a CSS length; using the page\'s ' +
@@ -1205,7 +1252,7 @@ if (typeof django_datatables === 'undefined') {
                         settings.nScrollHead.classList.add('dt-sticky-header-target')
                     } else {
                         settings.nTHead.classList.add('dt-sticky-header-target')
-                        settings.nTable.classList.add('dt-sticky-header-table')
+                        watch_stuck_thead(settings)
                     }
                 })
             }

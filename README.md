@@ -441,9 +441,10 @@ body { --dt-sticky-header-top: 56px; }
 .modal-body { --dt-sticky-header-top: 0px; }
 ```
 
-A table can give its own instead, and it wins over the page's: a CSS length (`'4rem'`) or a number of pixels (`56`,
-or `'56'`). So `0` turns the option on at 0px; only `False` or `None` turns it off. A string that is not a length is
-refused with a console warning, and the headings stop where the page says.
+A table can give its own instead, and it wins over the page's: a CSS length (`'4rem'`, `'calc(4rem + 2px)'`,
+`'var(--bar-height)'`) or a number of pixels (`56`, or `'56'`). So `0` turns the option on at 0px; only `False` or
+`None` turns it off. Any other string (`'auto'`, `'inherit'`, a word) is refused with a console warning, and the
+headings stop where the page says.
 
 The headings take a background so the rows don't show through them, `--dt-sticky-header-background`. It is white
 unless set (a dark theme sets its own), and it shows whether or not the headings are stuck. Their `z-index` is
@@ -451,10 +452,12 @@ unless set (a dark theme sets its own), and it shows whether or not the headings
 and a row's dropdown menu.
 
 A table that scrolls (`scrollX`, `scrollY`) sticks the box DataTables keeps its headings in. Any other table sticks
-its `thead` and draws its borders separate (`border-collapse: separate`), since collapsed borders stay with the table
-rather than moving with the headings. Either works whatever a `dom` string or a `layout` puts round the table. A box
-between the table and the one that scrolls must leave its `overflow` visible: a sticky element sticks inside its
-nearest box that clips, so one with `overflow: hidden` holds the headings in place.
+its `thead`, and its borders are left as the page draws them. Where those are collapsed (Bootstrap collapses every
+table), the rule under the headings is drawn with the table and stays behind once they stick, so while they are held
+over the rows the headings draw one of their own: `--dt-sticky-header-rule`, DataTables' heading rule unless set. At
+rest the table looks exactly as it does without the option. Either works whatever a `dom` string or a `layout` puts
+round the table. A box between the table and the one that scrolls must leave its `overflow` visible: a sticky element
+sticks inside its nearest box that clips, so one with `overflow: hidden` holds the headings in place.
 
 ### While a table is built
 
