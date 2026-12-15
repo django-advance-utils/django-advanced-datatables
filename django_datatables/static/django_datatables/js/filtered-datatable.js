@@ -11,20 +11,39 @@ if (typeof django_datatables === 'undefined') {
         // a frame at most, on any scroll in the page (scroll events do not bubble, so it listens in the capture
         // phase), on a resize and on a draw, which can shorten the table under stuck headings. It stops once the
         // table is destroyed or gone from the page.
+        //
+        // The rule goes under the cells that reach the thead's last row, marked dt-sticky-header-bottom: that row's
+        // own, and any cell above spanning down to it. A cell spanning rows that stops short of the last, as one can
+        // in a heading three rows deep, is not marked. The marks are set each time the headings stick, and again on
+        // the next check after a draw or a change of the columns shown, which can lay the heading out again.
         function watch_stuck_thead(settings) {
             var table = settings.nTable
             var thead = settings.nTHead
             var tbody = settings.nTBody
             var queued = false
+            var remark = true
+            var mark_bottom_cells = function () {
+                var rows = thead.rows
+                for (var r = 0; r < rows.length; r++) {
+                    var cells = rows[r].cells
+                    for (var c = 0; c < cells.length; c++) {
+                        cells[c].classList.toggle('dt-sticky-header-bottom', r + cells[c].rowSpan >= rows.length)
+                    }
+                }
+            }
             var check = function () {
                 queued = false
                 if (!thead.isConnected) {
                     stop()
                     return
                 }
-                var stuck = thead.getBoundingClientRect().bottom > tbody.getBoundingClientRect().top + 0.5
-                thead.classList.toggle('dt-sticky-header-stuck',
-                    stuck && getComputedStyle(table).borderCollapse === 'collapse')
+                var stuck = thead.getBoundingClientRect().bottom > tbody.getBoundingClientRect().top + 0.5 &&
+                    getComputedStyle(table).borderCollapse === 'collapse'
+                if (stuck && (remark || !thead.classList.contains('dt-sticky-header-stuck'))) {
+                    mark_bottom_cells()
+                    remark = false
+                }
+                thead.classList.toggle('dt-sticky-header-stuck', stuck)
             }
             var queue = function () {
                 if (!queued) {
@@ -32,14 +51,18 @@ if (typeof django_datatables === 'undefined') {
                     requestAnimationFrame(check)
                 }
             }
+            var relayout = function () {
+                remark = true
+                queue()
+            }
             var stop = function () {
                 document.removeEventListener('scroll', queue, true)
                 window.removeEventListener('resize', queue)
-                $(table).off('draw.dt', queue)
+                $(table).off('draw.dt column-visibility.dt', relayout)
             }
             document.addEventListener('scroll', queue, {capture: true, passive: true})
             window.addEventListener('resize', queue, {passive: true})
-            $(table).on('draw.dt', queue)
+            $(table).on('draw.dt column-visibility.dt', relayout)
             $(table).on('destroy.dt', function (e) {
                 // A table nested in one of its rows sends its own destroy up through this one.
                 if (e.target === table) {

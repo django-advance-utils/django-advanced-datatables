@@ -395,11 +395,11 @@ table.datatable-pending:not(.dataTable) {
    the rows. filtered-datatable.js marks the thead dt-sticky-header-stuck while it is held over the rows, and only then
    do its bottom cells draw a rule of their own, an inset shadow, which moves with them: at rest the table is drawn
    exactly as without the option. --dt-sticky-header-rule is its colour, DataTables' own heading rule unless set.
-   A cell spanning rows is a bottom cell when it reaches the last one, as one in the first of two rows usually does.
+   The bottom cells are the ones that reach the thead's last row, which the script marks dt-sticky-header-bottom:
+   that row's own and any spanning down to it, but not one that spans rows and stops short of the last.
    Bootstrap 5 paints a cell's accent (table-active, a striped or contextual colour) as an inset shadow of its own, so
    that one is kept under the rule, read through the same variables (5.3's, which fall back to 5.1's). */
-thead.dt-sticky-header-target.dt-sticky-header-stuck > tr:last-child > *,
-thead.dt-sticky-header-target.dt-sticky-header-stuck > tr > [rowspan]:not([rowspan="1"]) {
+thead.dt-sticky-header-target.dt-sticky-header-stuck > tr > .dt-sticky-header-bottom {
     box-shadow: inset 0 -1px 0 var(--dt-sticky-header-rule, rgba(0, 0, 0, 0.3)),
         inset 0 0 0 9999px var(--bs-table-bg-state, var(--bs-table-bg-type, var(--bs-table-accent-bg, transparent)));
 }
