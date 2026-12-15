@@ -369,21 +369,31 @@ table.datatable-pending:not(.dataTable) {
 }
 
 /* sticky_header: the column headings stay in view while the rows scroll under them. filtered-datatable.js puts
-   dt-sticky-header on the table's container. The headings stick to the top of whatever scrolls the table, the window
-   or the nearest box with its overflow set, at --dt-sticky-header-top: 0 unless the page sets it (a page with a bar
-   fixed over the window sets it to the bar's height) or the option gives a length of its own.
+   dt-sticky-header on the table's container, where the option's own --dt-sticky-header-top goes, and marks what
+   sticks with dt-sticky-header-target. The headings stick to the top of whatever scrolls the table, the window or the
+   nearest box with its overflow set, at --dt-sticky-header-top: 0 unless the page sets it (a page with a bar fixed
+   over the window sets it to the bar's height) or the option gives a length of its own.
 
    A table that scrolls (scrollX, scrollY) keeps its headings in a table of their own above the rows, .dt-scroll-head,
    and that box is what sticks. DataTables writes position: relative on it inline, hence !important. A table that does
-   not scroll sticks its thead. Only the container's own headings: the paths are spelled out child by child, for the
-   dom option's markup and the layout option's, so a table nested in one of its rows is left alone. The background
-   hides the rows passing under the headings: --dt-sticky-header-background, white unless the page sets it. */
-.dt-container.dt-sticky-header > .dt-scroll > .dt-scroll-head,
-.dt-container.dt-sticky-header > .dt-layout-row > .dt-layout-cell > .dt-scroll > .dt-scroll-head,
-.dt-container.dt-sticky-header > table.dataTable > thead,
-.dt-container.dt-sticky-header > .dt-layout-row > .dt-layout-cell > table.dataTable > thead {
+   not scroll sticks its thead. The node itself is marked, so a dom string or a layout may wrap the table in anything,
+   and a table nested in one of the rows is left alone.
+
+   The background hides the rows passing under the headings: --dt-sticky-header-background, white unless the page sets
+   it. It shows at rest as well as when stuck. z-index: over anything a row raises (Bootstrap's focused input group
+   is 3 or 5), under a fixed navigation bar, a modal and a row's menu (1000 and up). */
+.dt-sticky-header-target {
     position: sticky !important;
     top: var(--dt-sticky-header-top, 0px);
-    z-index: 2;
+    z-index: var(--dt-sticky-header-z-index, 10);
     background-color: var(--dt-sticky-header-background, #fff);
+}
+
+/* A thead that sticks needs its table's borders separate. DataTables 2's stylesheet leaves border-collapse to the
+   page, and Bootstrap's reboot collapses every table; collapsed borders are drawn with the table rather than its cells,
+   so the headings' rules would stay where they were and the rows show through the gap once the headings stick.
+   DataTables 1.x set the same for every table. */
+table.dt-sticky-header-table {
+    border-collapse: separate;
+    border-spacing: 0;
 }

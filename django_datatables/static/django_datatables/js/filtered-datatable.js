@@ -1172,17 +1172,40 @@ if (typeof django_datatables === 'undefined') {
             }
             var sticky_header = dataTable_setup.sticky_header
             if (sticky_header !== undefined && sticky_header !== null && sticky_header !== false) {
-                // The column headings stay in view while the rows scroll under them (datatables.css). The class goes
-                // on the table's container at preInit, once DataTables has built it and before the first draw, so
-                // the headings never draw unstuck first. true leaves where they stop to the page's
-                // --dt-sticky-header-top; a length (or a number of pixels) is the table's own and wins over the page.
+                // The column headings stay in view while the rows scroll under them (datatables.css). The classes go
+                // on at preInit, once DataTables has built the table and before the first draw, so the headings never
+                // draw unstuck first. What sticks is marked itself, whatever a dom string or a layout wraps it in:
+                // the box DataTables keeps the headings in when the table scrolls (scrollX, scrollY), else the
+                // thead, whose table also needs separate borders (datatables.css says why).
+                //
+                // true leaves where they stop to the page's --dt-sticky-header-top. A number, or a string of one, is
+                // pixels; any other string must be a CSS length. Either is the table's own and wins over the page's.
+                // A string that is not a length would make the headings' top invalid, and they would not stick at
+                // all, so it is refused, with a warning, for the page's.
+                var sticky_top = null
+                if (typeof sticky_header === 'number') {
+                    sticky_top = sticky_header + 'px'
+                } else if (typeof sticky_header === 'string' && sticky_header.trim() !== '') {
+                    if (/^\s*-?(\d+\.?\d*|\.\d+)\s*$/.test(sticky_header)) {
+                        sticky_top = sticky_header.trim() + 'px'
+                    } else if (window.CSS && CSS.supports('top', sticky_header)) {
+                        sticky_top = sticky_header
+                    } else {
+                        console.warn('sticky_header: "' + sticky_header + '" is not a CSS length; using the page\'s ' +
+                            '--dt-sticky-header-top')
+                    }
+                }
                 $('#' + this.table_id).one('preInit.dt', function (e, settings) {
                     var container = settings.nTableWrapper
                     container.classList.add('dt-sticky-header')
-                    if (typeof sticky_header === 'number') {
-                        container.style.setProperty('--dt-sticky-header-top', sticky_header + 'px')
-                    } else if (typeof sticky_header === 'string') {
-                        container.style.setProperty('--dt-sticky-header-top', sticky_header)
+                    if (sticky_top !== null) {
+                        container.style.setProperty('--dt-sticky-header-top', sticky_top)
+                    }
+                    if (settings.nScrollHead) {
+                        settings.nScrollHead.classList.add('dt-sticky-header-target')
+                    } else {
+                        settings.nTHead.classList.add('dt-sticky-header-target')
+                        settings.nTable.classList.add('dt-sticky-header-table')
                     }
                 })
             }
