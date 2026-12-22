@@ -425,6 +425,7 @@ table.table_options['scrollX'] = True
 table.table_options['ajax_url'] = '/custom/ajax/url/'
 table.table_options['row_href'] = [render_replace(column='id', html='/detail/%1%/')]
 table.table_options['sticky_header'] = True
+table.table_options['resizable_columns'] = True
 ```
 
 ### Sticky column headings
@@ -458,6 +459,25 @@ over the rows the headings draw one of their own: `--dt-sticky-header-rule`, Dat
 rest the table looks exactly as it does without the option. Either works whatever a `dom` string or a `layout` puts
 round the table. A box between the table and the one that scrolls must leave its `overflow` visible: a sticky element
 sticks inside its nearest box that clips, so one with `overflow: hidden` holds the headings in place.
+
+### Resizable columns
+
+`table.table_options['resizable_columns'] = True` lets the user drag the edge of a column heading to change the
+column's width. Off by default.
+
+A table keeps its overall width, so what one column gains the column after it loses, and the last column has no
+handle. A table with `scrollX` gets wider instead, and every column has one. A column goes no narrower than 30px. The
+box round a `scrollX` table must not grow with it, or it never scrolls: inside a flex container, give the box
+`min-width: 0`.
+
+The widths are saved in the table's state, in the browser, along with its sort and filters, and last as long as those
+do. A double click on any handle drops them and goes back to the automatic widths. A `width` given to a column in
+Python is where it starts.
+
+Until a column is dragged the table is laid out as it is without the option. After that long words break to fit their
+column, and cells that may not wrap (`nowrap`, `dt-nowrap`) are cut short with an ellipsis. The handles sit in the
+title row, so a table with `no_titles` shows none, and nor does a heading that spans several columns. Their colours are
+`--dt-column-resizer-color` and, while pointed at or dragged, `--dt-column-resizer-active-color`.
 
 ### While a table is built
 

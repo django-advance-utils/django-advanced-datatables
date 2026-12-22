@@ -161,6 +161,36 @@ class SimpleTablePage(ManualPage, DatatableView):
         )}
 
 
+class ResizableColumns(ManualPage, DatatableView):
+    template_name = 'datatable_examples/resizable_columns.html'
+    page_title = 'Resizable Columns'
+    code_examples = ['add_tables', 'setup_t1', 'setup_t2']
+
+    def add_tables(self):
+        self.add_table('t1', model=models.Person)
+        self.add_table('t2', model=models.Person)
+
+    @staticmethod
+    def setup_t1(table):
+        table.add_columns('id', 'first_name', 'surname', 'company__name')
+        table.table_options['resizable_columns'] = True
+
+    @staticmethod
+    def setup_t2(table):
+        table.add_columns('id', 'first_name', 'surname', 'company__name')
+        table.table_options['resizable_columns'] = True
+        table.table_options['scrollX'] = True
+
+    def add_to_context(self, **kwargs):
+        return {'description': (
+            'With <code>resizable_columns</code> set, drag the edge of a column heading to change its '
+            'width. The left table keeps its overall width, so the next column gives up what the '
+            'dragged one gains; the right table has <code>scrollX</code> and gets wider instead. '
+            'Widths are remembered with the table\'s sort and filters, and a double click on a handle '
+            'goes back to the automatic widths.'
+        )}
+
+
 class DemoForm(forms.Form):
 
     tags = forms.MultipleChoiceField(widget=DataTableWidget(fields=['id', 'tag'], model=models.Tags))

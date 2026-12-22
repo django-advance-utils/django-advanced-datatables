@@ -68,6 +68,7 @@ CHAPTERS = (
         PageRef('horizontal', 'Horizontal Table'),
         PageRef('no_model', 'Table Without a Model'),
         PageRef('simple_table', 'Simple Table (No JS)'),
+        PageRef('resizable_columns', 'Resizable Columns'),
         PageRef('form_widgets', 'Form Widgets'),
         PageRef('spreadsheet', 'Spreadsheet'),
     )),

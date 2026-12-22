@@ -67,6 +67,7 @@ urlpatterns = [
     path('layout/horizontal', layout.HorizontalTablePage.as_view(), name='horizontal'),
     path('layout/no-model', layout.NoModelData.as_view(), name='no_model'),
     path('layout/simple-table', layout.SimpleTablePage.as_view(), name='simple_table'),
+    path('layout/resizable-columns', layout.ResizableColumns.as_view(), name='resizable_columns'),
     path('layout/widgets', layout.FormWidgets.as_view(), name='form_widgets'),
     path('layout/spreadsheet', layout.SpreadsheetPage.as_view(), name='spreadsheet'),
     path('layout/spreadsheet-modal', layout.SpreadsheetModal.as_view(), name='spreadsheet_modal'),
