@@ -471,8 +471,9 @@ box round a `scrollX` table must not grow with it, or it never scrolls: inside a
 `min-width: 0`.
 
 The widths are saved in the table's state, in the browser, along with its sort and filters, and last as long as those
-do. A double click on any handle drops them and goes back to the automatic widths. A `width` given to a column in
-Python is where it starts.
+do. A double click on any handle drops them and goes back to the automatic widths. The reset table link does not: it
+puts back the sort, filters and shown columns, and leaves the widths as they were dragged. A `width` given to a column
+in Python is where it starts.
 
 Until a column is dragged the table is laid out as it is without the option. After that long words break to fit their
 column, and cells that may not wrap (`nowrap`, `dt-nowrap`) are cut short with an ellipsis. The handles sit in the
