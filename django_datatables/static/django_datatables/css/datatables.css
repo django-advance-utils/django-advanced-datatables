@@ -403,3 +403,63 @@ thead.dt-sticky-header-target.dt-sticky-header-stuck > tr > .dt-sticky-header-bo
     box-shadow: inset 0 -1px 0 var(--dt-sticky-header-rule, rgba(0, 0, 0, 0.3)),
         inset 0 0 0 9999px var(--bs-table-bg-state, var(--bs-table-bg-type, var(--bs-table-accent-bg, transparent)));
 }
+
+/* resizable_columns: filtered-datatable.js puts a handle on the edge of each column heading, and marks the table
+   dt-columns-resized once a column has been dragged or a saved width loaded. Until then the table is laid out as
+   without the option. A long word breaks rather than run into the next column; a cell that may not wrap is cut short
+   instead. Other cells are not clipped, since a row's menu may open out of one. */
+.dt-resizable-column {
+    position: relative;
+}
+
+.dt-column-resizer {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    inset-inline-end: 0;
+    width: 8px;
+    cursor: col-resize;
+    touch-action: none;
+    user-select: none;
+}
+
+.dt-column-resizer::after {
+    content: '';
+    position: absolute;
+    top: 15%;
+    bottom: 15%;
+    inset-inline-end: 0;
+    width: 2px;
+    background-color: var(--dt-column-resizer-color, rgba(0, 0, 0, 0.15));
+}
+
+.dt-column-resizer:hover::after,
+.dt-column-resizer-active::after {
+    top: 0;
+    bottom: 0;
+    background-color: var(--dt-column-resizer-active-color, #0d6efd);
+}
+
+/* A table that does not scroll sideways keeps its width, so its last column has no neighbour to trade with. The other
+   is the copy of the headings DataTables keeps, out of sight, over the rows of a table that scrolls. */
+.dt-container:not(.dt-resizable-scroll) .dt-resizable-column:last-child > .dt-column-resizer,
+.dt-scroll-sizing > .dt-column-resizer {
+    display: none;
+}
+
+table.dt-columns-resized {
+    table-layout: fixed;
+    width: 100%;
+}
+
+table.dt-columns-resized > * > tr > * {
+    overflow-wrap: anywhere;
+}
+
+table.dataTable.dt-columns-resized.nowrap > * > tr > *,
+table.dt-columns-resized > * > tr > .dt-nowrap,
+table.dt-columns-resized > thead > tr > .dt-head-nowrap,
+table.dt-columns-resized > tbody > tr > .dt-body-nowrap {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}

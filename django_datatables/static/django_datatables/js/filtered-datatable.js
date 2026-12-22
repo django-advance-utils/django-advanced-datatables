@@ -72,6 +72,260 @@ if (typeof django_datatables === 'undefined') {
             queue()
         }
 
+        // resizable_columns: a handle on the edge of each column heading, dragged to set the column's width.
+        //
+        // Until a column is dragged, or a saved width is loaded, the table is laid out exactly as without the option.
+        // From then on the table has a fixed layout (dt-columns-resized) and its columns take the widths kept here, by
+        // column name. DataTables works out widths of its own and writes them to the columns when the table's space or
+        // its shown columns change, so these are written again after each time it does (column-sizing). It measures a
+        // copy of the table to do it, so the fixed layout comes off first (column-calc), or it would measure that.
+        //
+        // A table that scrolls sideways (scrollX) gets wider or narrower as a column does. Any other keeps its width,
+        // so what a column gains its neighbour loses, and the last column has no handle. Its widths are written as
+        // shares of the table, so they follow the window.
+        //
+        // The widths are saved in the table's state, with its sort and filters. A double click on any handle drops
+        // them all, and the table goes back to DataTables' own.
+        function resizable_columns(settings) {
+            var MIN_WIDTH = 30
+            var table = settings.nTable
+            var api = new $.fn.dataTable.Api(settings)
+            var columns = settings.aoColumns
+            var scrolls = !!settings.oScroll.sX
+            var side_tables = [settings.nScrollHead, settings.nScrollFoot].filter(Boolean).map(function (box) {
+                return box.querySelector('table')
+            }).filter(Boolean)
+            var all_tables = [table].concat(side_tables)
+            var widths = {}
+            var handles = []
+
+            var key = function (index) {
+                return columns[index].sName || String(index)
+            }
+            var visible = function () {
+                return columns.map(function (column, index) {
+                    return index
+                }).filter(function (index) {
+                    return columns[index].bVisible
+                })
+            }
+            var resized = function () {
+                return Object.keys(widths).length > 0
+            }
+            var drawn_width = function (index) {
+                var cell = api.column(index).header()
+                return cell.getBoundingClientRect().width / (cell.colSpan || 1)
+            }
+            // A column shown since the widths were set has none yet, so it takes the one DataTables gave it.
+            var width_of = function (index) {
+                if (widths[key(index)]) {
+                    return widths[key(index)]
+                }
+                var own = /^[\d.]+(px)?$/.test(columns[index].sWidth) ? parseFloat(columns[index].sWidth) : 0
+                return own || drawn_width(index) || 100
+            }
+            var set_fixed = function (on) {
+                all_tables.forEach(function (t) {
+                    t.classList.toggle('dt-columns-resized', on)
+                })
+                if (!on) {
+                    table.style.minWidth = ''
+                }
+            }
+            var apply = function () {
+                if (!resized()) {
+                    return
+                }
+                var shown = visible()
+                var shown_widths = shown.map(width_of)
+                var total = shown_widths.reduce(function (sum, width) {
+                    return sum + width
+                }, 0)
+                shown.forEach(function (index, i) {
+                    var width = scrolls ? shown_widths[i] + 'px' : (100 * shown_widths[i] / total) + '%'
+                    columns[index].colEl.css({width: width, minWidth: ''})
+                })
+                set_fixed(true)
+                if (scrolls) {
+                    table.style.minWidth = total + 'px'
+                }
+                // The headings and footer of a table that scrolls are tables of their own, kept in step with the rows.
+                side_tables.forEach(function (side) {
+                    $(side).children('colgroup').remove()
+                    $(side).append(settings.colgroup.clone())
+                    side.style.width = side.parentNode.style.width = table.offsetWidth + 'px'
+                })
+            }
+            var reset = function () {
+                widths = {}
+                set_fixed(false)
+                columns.forEach(function (column) {
+                    column.colEl.css({width: '', minWidth: ''})
+                })
+                // DataTables measures against the space the table has, which headings still at the old width can hold
+                // open where the box round it grows with what is in it.
+                side_tables.forEach(function (side) {
+                    side.style.width = side.parentNode.style.width = ''
+                })
+                api.columns.adjust()
+                api.state.save()
+            }
+
+            var start_drag = function (handle, index, down) {
+                var shown = visible()
+                var start = {}
+                shown.forEach(function (i) {
+                    start[i] = drawn_width(i)
+                })
+                var neighbour = shown[shown.indexOf(index) + 1]
+                var total = shown.reduce(function (sum, i) {
+                    return sum + start[i]
+                }, 0)
+                // What a scrolling table can lose before it no longer fills its space.
+                var spare = scrolls ? Math.max(0, total - settings.nScrollBody.clientWidth) : 0
+                var direction = getComputedStyle(table).direction === 'rtl' ? -1 : 1
+                var moved = false
+                var frame = null
+                var change = 0
+
+                var resize = function () {
+                    frame = null
+                    var by = Math.max(change, Math.min(0, MIN_WIDTH - start[index]))
+                    var from_neighbour = scrolls ? Math.min(0, by + spare) : by
+                    if (neighbour === undefined) {
+                        by -= from_neighbour
+                        from_neighbour = 0
+                    } else if (from_neighbour > 0) {
+                        by = from_neighbour = Math.min(by, Math.max(0, start[neighbour] - MIN_WIDTH))
+                    }
+                    shown.forEach(function (i) {
+                        widths[key(i)] = start[i]
+                    })
+                    widths[key(index)] = start[index] + by
+                    if (neighbour !== undefined) {
+                        widths[key(neighbour)] = start[neighbour] - from_neighbour
+                    }
+                    apply()
+                }
+                var move = function (e) {
+                    if (e.pointerId !== down.pointerId) {
+                        return
+                    }
+                    change = (e.clientX - down.clientX) * direction
+                    // A click, or either half of a double click, may shake a little.
+                    if (!moved && Math.abs(change) < 3) {
+                        return
+                    }
+                    moved = true
+                    if (frame === null) {
+                        frame = requestAnimationFrame(resize)
+                    }
+                }
+                var end = function (e) {
+                    if (e.pointerId !== down.pointerId) {
+                        return
+                    }
+                    handle.removeEventListener('pointermove', move)
+                    handle.removeEventListener('lostpointercapture', end)
+                    handle.classList.remove('dt-column-resizer-active')
+                    if (!moved) {
+                        return
+                    }
+                    if (frame !== null) {
+                        cancelAnimationFrame(frame)
+                        resize()
+                    }
+                    if (settings.nScrollBody) {
+                        // Rows that wrap differently can bring the vertical scrollbar in or out.
+                        api.columns.adjust()
+                    }
+                    api.state.save()
+                    // The click that ends a drag can land on the heading rather than the handle, and would sort.
+                    var swallow = function (click) {
+                        click.stopPropagation()
+                        click.preventDefault()
+                    }
+                    window.addEventListener('click', swallow, true)
+                    setTimeout(function () {
+                        window.removeEventListener('click', swallow, true)
+                    }, 0)
+                }
+                handle.setPointerCapture(down.pointerId)
+                handle.classList.add('dt-column-resizer-active')
+                handle.addEventListener('pointermove', move)
+                handle.addEventListener('lostpointercapture', end)
+            }
+
+            columns.forEach(function (column, index) {
+                var cell = api.column(index).header()
+                if (!cell || cell.colSpan > 1) {
+                    return
+                }
+                var handle = document.createElement('div')
+                handle.className = 'dt-column-resizer'
+                handle.setAttribute('aria-hidden', 'true')
+                handle.addEventListener('pointerdown', function (e) {
+                    if (e.button === 0 && e.isPrimary) {
+                        start_drag(handle, index, e)
+                    }
+                })
+                // The heading sorts on a click, and a drag would select the page's text.
+                handle.addEventListener('mousedown', function (e) {
+                    e.preventDefault()
+                    e.stopPropagation()
+                })
+                handle.addEventListener('click', function (e) {
+                    e.stopPropagation()
+                })
+                handle.addEventListener('dblclick', function (e) {
+                    e.stopPropagation()
+                    if (resized()) {
+                        reset()
+                    }
+                })
+                cell.classList.add('dt-resizable-column')
+                cell.appendChild(handle)
+                handles.push(handle)
+            })
+            settings.nTableWrapper.classList.toggle('dt-resizable-scroll', scrolls)
+
+            var saved = settings.oLoadedState && settings.oLoadedState.column_widths
+            if (saved && typeof saved === 'object') {
+                columns.forEach(function (column, index) {
+                    var width = saved[key(index)]
+                    if (typeof width === 'number' && isFinite(width) && width > 0) {
+                        widths[key(index)] = width
+                    }
+                })
+            }
+
+            // A table nested in a row sends its own events up through this one.
+            var own = function (handler) {
+                return function (e, e_settings, data) {
+                    if (e.target === table) {
+                        handler(data)
+                    }
+                }
+            }
+            $(table).on('column-calc.dt', own(function () {
+                set_fixed(false)
+            }))
+            $(table).on('column-sizing.dt column-visibility.dt', own(apply))
+            $(table).on('stateSaveParams.dt', own(function (data) {
+                if (resized()) {
+                    data.column_widths = widths
+                }
+            }))
+            $(table).on('destroy.dt', own(function () {
+                widths = {}
+                set_fixed(false)
+                handles.forEach(function (handle) {
+                    handle.parentNode.classList.remove('dt-resizable-column')
+                    handle.remove()
+                })
+            }))
+        }
+
         function deselect(table_id, items){
             django_datatables.DataTables[table_id].selected = django_datatables.DataTables[table_id].selected.filter(function(v){
                 return items.indexOf(v) == -1;
@@ -1277,6 +1531,12 @@ if (typeof django_datatables === 'undefined') {
                         settings.nTHead.classList.add('dt-sticky-header-target')
                         watch_stuck_thead(settings)
                     }
+                })
+            }
+            if (dataTable_setup.resizable_columns) {
+                // At preInit the table is built and its saved state read, and nothing is drawn yet.
+                $('#' + this.table_id).one('preInit.dt', function (e, settings) {
+                    resizable_columns(settings)
                 })
             }
             if (typeof (tablesetup.tableOptions.rowGroup) != 'undefined') {

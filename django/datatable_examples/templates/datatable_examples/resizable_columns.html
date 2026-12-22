@@ -1,0 +1,16 @@
+{% extends 'datatable_examples/table.html' %}
+{% block tables %}
+    {# min-width: 0 lets a flex item be narrower than the table in it, so the scrollX table scrolls #}
+    <div class="d-flex">
+        <div class="mx-2 w-100" style="min-width: 0">
+            <div class="border rounded">
+                {{ datatables.t1.render|safe }}
+            </div>
+        </div>
+        <div class="mx-2 w-100" style="min-width: 0">
+            <div class="border rounded">
+                {{ datatables.t2.render|safe }}
+            </div>
+        </div>
+    </div>
+{% endblock %}
